@@ -41,6 +41,41 @@ Resume analysis requires explicit consent because the resume and job
 description are sent to the configured AI provider. The career-question chat
 uses `POST /api/ai/chat` and requires `app.ai-test.enabled=true`.
 
+## Demo deployment on Render
+
+Render can host the React frontend as a free static site and the Spring Boot
+API as a Docker web service. Each receives a free `onrender.com` URL; a custom
+domain is optional. Free backend services sleep after 15 minutes without
+traffic and may take about a minute to wake. These free services are intended
+for demos, not production.
+
+Deploy the backend first from the GitHub repository:
+
+- Create a **Web Service**, select the repository and `main` branch, and choose
+  **Docker** as the runtime.
+- Leave the Dockerfile path as `./Dockerfile`; set the health check path to
+  `/api/health`; choose the **Free** plan.
+- Set `SPRING_AI_MODEL_CHAT` to `openai`, `OPENAI_API_KEY` to a replacement
+  OpenRouter key, and `SPRING_AI_OPENAI_CHAT_OPTIONS_MODEL` to a model available
+  to your account (for example, `google/gemma-4-26b-a4b-it`).
+- Keep `AI_TEST_ENABLED` set to `false` unless you intentionally want to expose
+  the AI chat/test endpoints. The app has no authentication or application-
+  level rate limit, so public endpoints can cause provider usage.
+
+After the backend deploys, copy its `https://...onrender.com` URL. Create a
+**Static Site** from the same repository and `main` branch, with root directory
+`frontend`, build command `npm ci && npm run build`, and publish directory
+`dist`. Set the build-time environment variable `VITE_API_BASE_URL` to the
+backend URL (no trailing slash).
+
+Finally, set the backend's `FRONTEND_ORIGINS` environment variable to the exact
+frontend `https://...onrender.com` origin, then redeploy the backend. Verify
+`<backend-url>/api/health` returns `{"status":"UP"}` before testing the website.
+Keep provider keys only in the hosting dashboard's secret environment
+variables, never in GitHub. Hosted AI requests may incur charges and transmit
+resume content to the configured provider; enforce provider usage limits and
+only test with resumes you have permission to submit.
+
 ## Configure AI analysis
 
 The backend uses OpenAI-compatible chat providers through Spring AI. The
