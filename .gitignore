@@ -1,0 +1,7 @@
+/target/
+/out/
+/frontend/node_modules/
+/frontend/dist/
+/frontend/.env.local
+/application-local.properties
+*.log

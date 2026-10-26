@@ -1,0 +1,30 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Run Resume Assistant API",
+			"type": "shell",
+			"command": ".\\mvnw.cmd",
+			"args": ["spring-boot:run"],
+			"isBackground": true,
+			"problemMatcher": []
+		},
+		{
+			"label": "Run Resume Assistant UI",
+			"type": "shell",
+			"command": "npm",
+			"args": ["run", "dev", "--", "--host", "127.0.0.1"],
+			"options": {
+				"cwd": "${workspaceFolder}\\frontend"
+			},
+			"isBackground": true,
+			"problemMatcher": []
+		},
+		{
+			"label": "Run Resume Assistant",
+			"dependsOn": ["Run Resume Assistant API", "Run Resume Assistant UI"],
+			"dependsOrder": "parallel",
+			"group": "build"
+		}
+	]
+}

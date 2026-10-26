@@ -1,0 +1,151 @@
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import App from './App'
+
+const report = {
+  matchScore: 82,
+  scoreExplanation: 'Strong evidence for the core requirements.',
+  summary: 'Your experience aligns well with this role.',
+  matchedSkills: [{ skill: 'Java', evidence: 'Built Java backend services.' }],
+  skillGaps: [{
+    skill: 'Kubernetes',
+    evidenceStatus: 'NOT_MENTIONED',
+    recommendation: 'Consider learning Kubernetes if relevant to your goals.',
+  }],
+  resumeImprovements: ['Move your Java experience higher.'],
+  careerInsights: ['Explore backend engineering roles.'],
+}
+
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+describe('Careerly', () => {
+  const fetchMock = vi.fn<typeof fetch>()
+
+  beforeEach(() => {
+    fetchMock.mockReset()
+    fetchMock.mockImplementation(async (input) => {
+      if (String(input).endsWith('/api/health')) {
+        return jsonResponse({ status: 'UP' })
+      }
+      return jsonResponse({ code: 'UNEXPECTED_REQUEST', message: 'Unexpected request.' }, 500)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+  })
+
+  it('validates resume, job description, and provider consent before submitting', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.upload(
+      screen.getByLabelText(/select a file from your device/i),
+      new File(['resume text'], 'resume.pdf', { type: 'application/pdf' }),
+    )
+    await user.type(screen.getByRole('textbox', { name: 'Job description' }), 'Java developer')
+    await user.click(screen.getByRole('button', { name: /analyze my match/i }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Consent is required before sending your resume to the AI provider.',
+    )
+    expect(fetchMock.mock.calls.filter(([input]) => String(input).endsWith('/api/analyze'))).toHaveLength(0)
+  })
+
+  it('submits the resume and displays all analysis results', async () => {
+    const user = userEvent.setup()
+    fetchMock.mockImplementation(async (input) => {
+      if (String(input).endsWith('/api/health')) {
+        return jsonResponse({ status: 'UP' })
+      }
+      if (String(input).endsWith('/api/analyze')) {
+        return jsonResponse(report)
+      }
+      return jsonResponse({ code: 'UNEXPECTED_REQUEST', message: 'Unexpected request.' }, 500)
+    })
+    render(<App />)
+
+    await user.upload(
+      screen.getByLabelText(/select a file from your device/i),
+      new File(['resume text'], 'resume.pdf', { type: 'application/pdf' }),
+    )
+    await user.type(screen.getByRole('textbox', { name: 'Job description' }), 'Java developer')
+    await user.click(screen.getByRole('checkbox'))
+    await user.click(screen.getByRole('button', { name: /analyze my match/i }))
+
+    expect(await screen.findByRole('heading', { name: 'A clearer picture.' })).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'Match score: 82 percent' })).toBeInTheDocument()
+    expect(screen.getByText('Built Java backend services.')).toBeInTheDocument()
+    expect(screen.getByText('Consider learning Kubernetes if relevant to your goals.')).toBeInTheDocument()
+    expect(screen.getByText('Move your Java experience higher.')).toBeInTheDocument()
+    expect(screen.getByText('Explore backend engineering roles.')).toBeInTheDocument()
+
+    const request = fetchMock.mock.calls.find(([input]) => String(input).endsWith('/api/analyze'))
+    expect(request?.[1]?.method).toBe('POST')
+    expect(request?.[1]?.body).toBeInstanceOf(FormData)
+    expect((request?.[1]?.body as FormData).get('jobDescription')).toBe('Java developer')
+    expect((request?.[1]?.body as FormData).get('consentToExternalProcessing')).toBe('true')
+  })
+
+  it('shows provider errors from resume analysis', async () => {
+    const user = userEvent.setup()
+    fetchMock.mockImplementation(async (input) => {
+      if (String(input).endsWith('/api/health')) {
+        return jsonResponse({ status: 'UP' })
+      }
+      return jsonResponse({
+        code: 'AI_PROVIDER_NOT_CONFIGURED',
+        message: 'Configure the AI provider before analyzing a resume.',
+      }, 503)
+    })
+    render(<App />)
+
+    await user.upload(
+      screen.getByLabelText(/select a file from your device/i),
+      new File(['resume text'], 'resume.docx', { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }),
+    )
+    await user.type(screen.getByRole('textbox', { name: 'Job description' }), 'Java developer')
+    await user.click(screen.getByRole('checkbox'))
+    await user.click(screen.getByRole('button', { name: /analyze my match/i }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Configure the AI provider before analyzing a resume.',
+    )
+  })
+
+  it('sends a career question and renders the model answer', async () => {
+    const user = userEvent.setup()
+    fetchMock.mockImplementation(async (input) => {
+      if (String(input).endsWith('/api/health')) {
+        return jsonResponse({ status: 'UP' })
+      }
+      if (String(input).endsWith('/api/ai/chat')) {
+        return jsonResponse({ answer: 'Practice explaining your Java projects.' })
+      }
+      return jsonResponse({ code: 'UNEXPECTED_REQUEST', message: 'Unexpected request.' }, 500)
+    })
+    render(<App />)
+
+    await user.type(screen.getByLabelText(/what would you like help with/i), 'How do I prepare?')
+    await user.click(screen.getByRole('button', { name: /^ask$/i }))
+
+    expect(await screen.findByText('Practice explaining your Java projects.')).toBeInTheDocument()
+    const request = fetchMock.mock.calls.find(([input]) => String(input).endsWith('/api/ai/chat'))
+    expect(request?.[1]?.method).toBe('POST')
+    expect(JSON.parse(String(request?.[1]?.body))).toEqual({ question: 'How do I prepare?' })
+  })
+
+  it('displays a chat error and enforces question validation', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.click(screen.getByRole('button', { name: /^ask$/i }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Enter a question to continue.')
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.filter(([input]) => String(input).endsWith('/api/ai/chat'))).toHaveLength(0)
+    })
+  })
+})

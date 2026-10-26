@@ -1,0 +1,121 @@
+package com.example.javastarter;
+
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+
+import static com.example.javastarter.ResumeTextExtractorTest.docxFile;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.verify;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@WebMvcTest(
+        controllers = {
+                ResumeAnalysisController.class,
+                AiConnectionTestController.class,
+                AiChatController.class
+        },
+        properties = "app.ai-test.enabled=true")
+@Import({ResumeTextExtractor.class, ApiExceptionHandler.class})
+class ResumeAnalysisControllerTest {
+    @Autowired
+    private MockMvc mockMvc;
+
+    @MockitoBean
+    private ResumeAnalysisService resumeAnalysisService;
+
+    @Test
+    void returnsTheAiAnswerForAUserQuestion() throws Exception {
+        given(resumeAnalysisService.ask("How do I prepare for a Java interview?"))
+                .willReturn("Review Java fundamentals and practice explaining your projects.");
+
+        mockMvc.perform(post("/api/ai/chat")
+                        .contentType("application/json")
+                        .content("""
+                                {"question":"How do I prepare for a Java interview?"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.answer")
+                        .value("Review Java fundamentals and practice explaining your projects."));
+
+        verify(resumeAnalysisService).ask("How do I prepare for a Java interview?");
+    }
+
+    @Test
+    void rejectsBlankChatQuestions() throws Exception {
+        mockMvc.perform(post("/api/ai/chat")
+                        .contentType("application/json")
+                        .content("""
+                                {"question":"   "}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.message").value("Question must not be blank."));
+    }
+
+    @Test
+    void rejectsChatQuestionsOverTheLengthLimit() throws Exception {
+        String request = "{\"question\":\"" + "a".repeat(4_001) + "\"}";
+
+        mockMvc.perform(post("/api/ai/chat")
+                        .contentType("application/json")
+                        .content(request))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.message").value("Question must be 4,000 characters or fewer."));
+    }
+
+    @Test
+    void returnsTheProviderReplyFromTheConnectionTestEndpoint() throws Exception {
+        given(resumeAnalysisService.testConnection()).willReturn("AI connection successful.");
+
+        mockMvc.perform(post("/api/ai/test"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("connected"))
+                .andExpect(jsonPath("$.message").value("AI connection successful."));
+
+        verify(resumeAnalysisService).testConnection();
+    }
+
+    @Test
+    void returnsTheStructuredMatchReport() throws Exception {
+        String jobDescription = "Java engineer role";
+        MatchReport report = new MatchReport(
+                82,
+                "Strong evidence of required Java experience.",
+                "The resume aligns well with the role.",
+                List.of(new MatchReport.SkillMatch("Java", "Built Java backend services.")),
+                List.of(new MatchReport.SkillGap(
+                        "Kubernetes",
+                        MatchReport.EvidenceStatus.NOT_MENTIONED,
+                        "Consider learning Kubernetes if relevant to your goals.")),
+                List.of("Move the most relevant backend experience higher."),
+                List.of("Explore roles that emphasize Java services."));
+        given(resumeAnalysisService.analyze(contains("Java"), eq(jobDescription))).willReturn(report);
+
+        mockMvc.perform(multipart("/api/analyze")
+                        .file(docxFile("Built Java backend services."))
+                        .param("jobDescription", jobDescription)
+                        .param("consentToExternalProcessing", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.matchScore").value(82))
+                .andExpect(jsonPath("$.matchedSkills[0].skill").value("Java"))
+                .andExpect(jsonPath("$.matchedSkills[0].evidence").value("Built Java backend services."))
+                .andExpect(jsonPath("$.skillGaps[0].evidenceStatus").value("NOT_MENTIONED"))
+                .andExpect(jsonPath("$.resumeImprovements[0]").exists())
+                .andExpect(jsonPath("$.careerInsights[0]").exists());
+
+        verify(resumeAnalysisService).analyze(contains("Built Java backend services."), eq(jobDescription));
+    }
+}
