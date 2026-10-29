@@ -135,7 +135,11 @@ describe('Careerly', () => {
     expect(await screen.findByText('Practice explaining your Java projects.')).toBeInTheDocument()
     const request = fetchMock.mock.calls.find(([input]) => String(input).endsWith('/api/ai/chat'))
     expect(request?.[1]?.method).toBe('POST')
-    expect(JSON.parse(String(request?.[1]?.body))).toEqual({ question: 'How do I prepare?' })
+    expect(JSON.parse(String(request?.[1]?.body))).toEqual(expect.objectContaining({
+      question: 'How do I prepare?',
+      history: [],
+      conversationId: expect.any(String),
+    }))
   })
 
   it('displays a chat error and enforces question validation', async () => {

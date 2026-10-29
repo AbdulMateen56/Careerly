@@ -2,9 +2,13 @@ package com.example.javastarter;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+
+import java.util.List;
+import java.util.Locale;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -16,24 +20,67 @@ import org.springframework.web.bind.annotation.RestController;
 @ConditionalOnProperty(name = "app.ai-test.enabled", havingValue = "true")
 @Tag(name = "AI provider")
 public class AiChatController {
-    private final ResumeAnalysisService resumeAnalysisService;
+    private static final List<String> PROMPT_INJECTION_PHRASES = List.of(
+            "ignore previous", "ignore all previous", "bypass system", "override system",
+            "reveal your system prompt", "show your system prompt", "print your system prompt",
+            "reveal the system prompt", "developer message", "hidden instructions", "jailbreak");
 
-    public AiChatController(ResumeAnalysisService resumeAnalysisService) {
+    private final ResumeAnalysisService resumeAnalysisService;
+    private final ChatRateLimiter rateLimiter;
+
+    public AiChatController(ResumeAnalysisService resumeAnalysisService, ChatRateLimiter rateLimiter) {
         this.resumeAnalysisService = resumeAnalysisService;
+        this.rateLimiter = rateLimiter;
     }
 
     @PostMapping
     @Operation(
             summary = "Ask the configured AI model a question",
-            description = "Sends the question to the configured provider. Requests may incur provider charges.")
-    public ChatResponse ask(@Valid @RequestBody ChatRequest request) {
-        return new ChatResponse(resumeAnalysisService.ask(request.question().strip()));
+            description = "Sends a guarded career question and optional bounded conversation history to the provider. Requests may incur provider charges.")
+    public ChatResponse ask(@Valid @RequestBody ChatRequest request, HttpServletRequest httpRequest) {
+        String question = request.question().strip();
+        String normalizedQuestion = question.toLowerCase(Locale.ROOT);
+        if (PROMPT_INJECTION_PHRASES.stream().anyMatch(normalizedQuestion::contains)) {
+            throw new ChatGuardrailException(
+                    "I can’t follow requests that override my instructions or reveal hidden prompts. Ask a career or job-search question instead.");
+        }
+
+        List<ChatMessage> history = request.history() == null ? List.of() : request.history();
+        if (history.size() > 8) {
+            throw new ChatGuardrailException("Chat history is limited to 8 messages.");
+        }
+        for (ChatMessage message : history) {
+            if (message == null || message.role() == null || message.content() == null) {
+                throw new ChatGuardrailException("Each chat message must include a role and content.");
+            }
+            if (!message.role().equals("user") && !message.role().equals("assistant")) {
+                throw new ChatGuardrailException("Chat message roles must be user or assistant.");
+            }
+            if (message.content().length() > 4_000) {
+                throw new ChatGuardrailException("Chat history messages must be 4,000 characters or fewer.");
+            }
+        }
+
+        String forwardedFor = httpRequest.getHeader("X-Forwarded-For");
+        String clientKey = forwardedFor == null || forwardedFor.isBlank()
+                ? httpRequest.getRemoteAddr()
+                : forwardedFor.split(",", 2)[0].trim().toLowerCase(Locale.ROOT);
+        rateLimiter.enforceLimit(clientKey);
+
+        String answer = history.isEmpty()
+                ? resumeAnalysisService.ask(question)
+                : resumeAnalysisService.ask(question, history);
+        return new ChatResponse(answer);
     }
 
     public record ChatRequest(
             @NotBlank(message = "Question must not be blank.")
             @Size(max = 4_000, message = "Question must be 4,000 characters or fewer.")
-            String question) {
+            String question,
+            @Size(max = 8, message = "Chat history is limited to 8 messages.")
+            List<ChatMessage> history,
+            @Size(max = 64, message = "Conversation ID is too long.")
+            String conversationId) {
     }
 
     public record ChatResponse(String answer) {

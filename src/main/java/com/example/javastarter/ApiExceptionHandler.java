@@ -63,6 +63,18 @@ public class ApiExceptionHandler {
                 "Could not read the upload. Send a multipart form with a PDF or DOCX resume.");
     }
 
+    @ExceptionHandler(ChatGuardrailException.class)
+    public ResponseEntity<ApiError> handleChatGuardrail(ChatGuardrailException exception) {
+        return error(HttpStatus.BAD_REQUEST, "CHAT_GUARDRAIL", exception.getMessage());
+    }
+
+    @ExceptionHandler(ChatRateLimitException.class)
+    public ResponseEntity<ApiError> handleChatRateLimit(ChatRateLimitException exception) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header("Retry-After", "60")
+                .body(new ApiError("CHAT_RATE_LIMITED", exception.getMessage()));
+    }
+
     @ExceptionHandler(AnalysisProviderUnavailableException.class)
     public ResponseEntity<ApiError> handleProviderUnavailable(AnalysisProviderUnavailableException exception) {
         return error(HttpStatus.SERVICE_UNAVAILABLE, "AI_PROVIDER_NOT_CONFIGURED", exception.getMessage());

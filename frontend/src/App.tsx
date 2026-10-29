@@ -4,6 +4,7 @@ import './App.css'
 type ApiState = 'checking' | 'connected' | 'disconnected'
 type RequestState = 'idle' | 'loading' | 'error'
 type EvidenceStatus = 'NOT_MENTIONED' | 'UNDER_EVIDENCED'
+type ChatHistoryMessage = { role: 'user' | 'assistant'; content: string }
 
 type MatchReport = {
   matchScore: number
@@ -52,6 +53,13 @@ function App() {
   const [chatState, setChatState] = useState<RequestState>('idle')
   const [chatError, setChatError] = useState('')
   const [answer, setAnswer] = useState('')
+  const [chatHistory, setChatHistory] = useState<ChatHistoryMessage[]>([])
+  const [conversationId] = useState(() => {
+    if (typeof globalThis.crypto?.randomUUID === 'function') {
+      return globalThis.crypto.randomUUID()
+    }
+    return `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  })
 
   useEffect(() => {
     const controller = new AbortController()
@@ -152,13 +160,25 @@ function App() {
       const response = await fetch(`${apiBaseUrl}/api/ai/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question: trimmedQuestion }),
+        body: JSON.stringify({
+          question: trimmedQuestion,
+          history: chatHistory.slice(-8),
+          conversationId,
+        }),
       })
       if (!response.ok) {
         throw new Error(await responseError(response))
       }
       const result = await response.json() as { answer: string }
       setAnswer(result.answer)
+      setChatHistory((current): ChatHistoryMessage[] => {
+        const nextHistory: ChatHistoryMessage[] = [
+          ...current,
+          { role: 'user', content: trimmedQuestion },
+          { role: 'assistant', content: result.answer },
+        ]
+        return nextHistory.slice(-8)
+      })
       setChatState('idle')
     } catch (error: unknown) {
       setChatError(error instanceof Error
