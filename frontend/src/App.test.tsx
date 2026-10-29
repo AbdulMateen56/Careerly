@@ -28,6 +28,7 @@ describe('Careerly', () => {
   const fetchMock = vi.fn<typeof fetch>()
 
   beforeEach(() => {
+    sessionStorage.clear()
     fetchMock.mockReset()
     fetchMock.mockImplementation(async (input) => {
       if (String(input).endsWith('/api/health')) {
@@ -115,6 +116,40 @@ describe('Careerly', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Configure the AI provider before analyzing a resume.',
     )
+  })
+
+  it('preserves chat history when a resume is reanalyzed', async () => {
+    const user = userEvent.setup()
+    fetchMock.mockImplementation(async (input) => {
+      if (String(input).endsWith('/api/health')) {
+        return jsonResponse({ status: 'UP' })
+      }
+      if (String(input).endsWith('/api/ai/chat')) {
+        return jsonResponse({ answer: 'Focus on measurable Java project results.' })
+      }
+      if (String(input).endsWith('/api/analyze')) {
+        return jsonResponse(report)
+      }
+      return jsonResponse({ code: 'UNEXPECTED_REQUEST', message: 'Unexpected request.' }, 500)
+    })
+    render(<App />)
+
+    await user.type(screen.getByLabelText(/what would you like help with/i), 'How should I tailor my resume?')
+    await user.click(screen.getByRole('button', { name: /send message/i }))
+    expect(await screen.findByText('Focus on measurable Java project results.')).toBeInTheDocument()
+
+    await user.upload(
+      screen.getByLabelText(/select a file from your device/i),
+      new File(['updated resume text'], 'resume.pdf', { type: 'application/pdf' }),
+    )
+    await user.type(screen.getByRole('textbox', { name: 'Job description' }), 'Java developer')
+    await user.click(screen.getByRole('checkbox'))
+    await user.click(screen.getByRole('button', { name: /analyze my match/i }))
+
+    expect(await screen.findByText('Resume and job context updated. Previous conversation history is preserved.'))
+      .toBeInTheDocument()
+    expect(screen.getByText('How should I tailor my resume?')).toBeInTheDocument()
+    expect(screen.getByText('Focus on measurable Java project results.')).toBeInTheDocument()
   })
 
   it('sends a career question and renders the model answer', async () => {

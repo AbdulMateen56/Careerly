@@ -648,8 +648,20 @@
    #fcfcf8;
 }
 
+.chat-context-update {
+ width: fit-content;
+ max-width: 90%;
+ margin: 0 auto 16px;
+ padding: 7px 10px;
+ border-radius: 99px;
+ color: #718174;
+ background: #edf2ea;
+ font-size: 9px;
+ text-align: center;
+}
+
 .chat-empty-state {
- height: 100%;
+height: 100%;
  display: flex;
  align-items: center;
  justify-content: center;

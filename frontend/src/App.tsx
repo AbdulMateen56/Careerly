@@ -6,6 +6,9 @@ type RequestState = 'idle' | 'loading' | 'error'
 type EvidenceStatus = 'NOT_MENTIONED' | 'UNDER_EVIDENCED'
 type ChatHistoryMessage = { role: 'user' | 'assistant'; content: string }
 
+const CHAT_HISTORY_STORAGE_KEY = 'careerly.chatHistory'
+const CONVERSATION_ID_STORAGE_KEY = 'careerly.conversationId'
+
 type MatchReport = {
   matchScore: number
   scoreExplanation: string
@@ -81,14 +84,40 @@ function App() {
   const [question, setQuestion] = useState('')
   const [chatState, setChatState] = useState<RequestState>('idle')
   const [chatError, setChatError] = useState('')
-  const [chatHistory, setChatHistory] = useState<ChatHistoryMessage[]>([])
+  const [chatHistory, setChatHistory] = useState<ChatHistoryMessage[]>(() => {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(CHAT_HISTORY_STORAGE_KEY) ?? '[]') as unknown
+      if (!Array.isArray(saved)) return []
+      return saved.filter((message): message is ChatHistoryMessage =>
+        typeof message === 'object'
+        && message !== null
+        && 'role' in message
+        && (message.role === 'user' || message.role === 'assistant')
+        && 'content' in message
+        && typeof message.content === 'string')
+        .slice(-12)
+    } catch {
+      return []
+    }
+  })
+  const [contextUpdateMessage, setContextUpdateMessage] = useState('')
   const chatEndRef = useRef<HTMLDivElement | null>(null)
   const chatInputRef = useRef<HTMLTextAreaElement | null>(null)
   const [conversationId] = useState(() => {
-    if (typeof globalThis.crypto?.randomUUID === 'function') {
-      return globalThis.crypto.randomUUID()
+    try {
+      const savedConversationId = sessionStorage.getItem(CONVERSATION_ID_STORAGE_KEY)
+      if (savedConversationId) return savedConversationId
+
+      const generatedId = typeof globalThis.crypto?.randomUUID === 'function'
+        ? globalThis.crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2)}`
+      sessionStorage.setItem(CONVERSATION_ID_STORAGE_KEY, generatedId)
+      return generatedId
+    } catch {
+      return typeof globalThis.crypto?.randomUUID === 'function'
+        ? globalThis.crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2)}`
     }
-    return `${Date.now()}-${Math.random().toString(36).slice(2)}`
   })
 
   useEffect(() => {
@@ -115,6 +144,14 @@ function App() {
   }, [])
 
   useEffect(() => {
+    try {
+      sessionStorage.setItem(CHAT_HISTORY_STORAGE_KEY, JSON.stringify(chatHistory.slice(-12)))
+    } catch {
+      // Chat state remains available in memory if browser storage is unavailable.
+    }
+  }, [chatHistory])
+
+  useEffect(() => {
     if (typeof chatEndRef.current?.scrollIntoView === 'function') {
       chatEndRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
     }
@@ -124,7 +161,7 @@ function App() {
     event.preventDefault()
     setAnalysisError('')
     setReport(null)
-    setChatHistory([])
+    setContextUpdateMessage('')
     setChatError('')
 
     if (!resume) {
@@ -168,6 +205,10 @@ function App() {
         throw new Error(await responseError(response))
       }
       setReport(await response.json() as MatchReport)
+      setContextUpdateMessage(
+        chatHistory.length > 0
+          ? 'Resume and job context updated. Previous conversation history is preserved.'
+          : 'Resume and job context added to this chat.')
       setAnalysisState('idle')
     } catch (error: unknown) {
       setAnalysisError(error instanceof Error
@@ -366,6 +407,9 @@ function App() {
         </div>
         <div className="chat-panel">
           <div className="chat-transcript" role="log" aria-live="polite" aria-label="Careerly conversation">
+            {contextUpdateMessage && (
+              <div className="chat-context-update" role="status">{contextUpdateMessage}</div>
+            )}
             {chatHistory.length === 0 && chatState !== 'loading' && (
               <div className="chat-empty-state">
                 <div className="chat-empty-icon" aria-hidden="true">C</div>
