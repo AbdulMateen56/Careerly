@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
 import './App.css'
 
 type ApiState = 'checking' | 'connected' | 'disconnected'
@@ -41,6 +41,35 @@ function isSupportedResume(file: File) {
   return name.endsWith('.pdf') || name.endsWith('.docx')
 }
 
+function getSuggestedQuestions(report: MatchReport | null, chatHistory: ChatHistoryMessage[]): string[] {
+  if (chatHistory.length > 0) {
+    const recentText = chatHistory.slice(-4).map((message) => message.content).join(' ').toLowerCase()
+    if (/interview|prepare|question/.test(recentText)) {
+      return ['Give me role-specific interview questions', 'How should I structure STAR answers?', 'Help me prepare my introduction']
+    }
+    if (/skill|learn|gap|course|certification/.test(recentText)) {
+      return ['Create a learning plan for these gaps', 'Which skill should I learn first?', 'How can I demonstrate that skill?']
+    }
+    if (/resume|bullet|summary|profile|experience/.test(recentText)) {
+      return ['Rewrite another resume bullet', 'Improve my resume summary', 'Make it measurable and concise']
+    }
+    return ['Review my next strongest action', 'What should I emphasize?', 'Give me a focused follow-up plan']
+  }
+
+  if (!report) {
+    return ['Rewrite my strongest resume bullet', 'What skills should I learn next?', 'How do I prepare for an interview?']
+  }
+
+  const gapSkill = report.skillGaps.find((gap) => gap.evidenceStatus === 'NOT_MENTIONED')?.skill
+  const improvement = report.resumeImprovements[0]
+  const careerInsight = report.careerInsights[0]
+  return [
+    gapSkill ? `How can I address my ${gapSkill} gap?` : 'Which resume section should I improve first?',
+    improvement ? 'Rewrite the resume improvement into a strong bullet' : 'Rewrite my strongest resume bullet',
+    careerInsight ? 'How do I pursue this career direction?' : 'How do I prepare for an interview?',
+  ]
+}
+
 function App() {
   const [apiState, setApiState] = useState<ApiState>('checking')
   const [resume, setResume] = useState<File | null>(null)
@@ -52,8 +81,9 @@ function App() {
   const [question, setQuestion] = useState('')
   const [chatState, setChatState] = useState<RequestState>('idle')
   const [chatError, setChatError] = useState('')
-  const [answer, setAnswer] = useState('')
   const [chatHistory, setChatHistory] = useState<ChatHistoryMessage[]>([])
+  const chatEndRef = useRef<HTMLDivElement | null>(null)
+  const chatInputRef = useRef<HTMLTextAreaElement | null>(null)
   const [conversationId] = useState(() => {
     if (typeof globalThis.crypto?.randomUUID === 'function') {
       return globalThis.crypto.randomUUID()
@@ -84,12 +114,17 @@ function App() {
     return () => controller.abort()
   }, [])
 
+  useEffect(() => {
+    if (typeof chatEndRef.current?.scrollIntoView === 'function') {
+      chatEndRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    }
+  }, [chatHistory, chatState])
+
   async function handleAnalyze(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setAnalysisError('')
     setReport(null)
     setChatHistory([])
-    setAnswer('')
     setChatError('')
 
     if (!resume) {
@@ -145,7 +180,6 @@ function App() {
   async function handleChat(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setChatError('')
-    setAnswer('')
     const trimmedQuestion = question.trim()
 
     if (!trimmedQuestion) {
@@ -159,6 +193,14 @@ function App() {
       return
     }
 
+    setChatHistory((current): ChatHistoryMessage[] => {
+      const nextHistory: ChatHistoryMessage[] = [
+        ...current,
+        { role: 'user' as const, content: trimmedQuestion },
+      ]
+      return nextHistory.slice(-12)
+    })
+    setQuestion('')
     setChatState('loading')
     try {
       const response = await fetch(`${apiBaseUrl}/api/ai/chat`, {
@@ -174,17 +216,16 @@ function App() {
         throw new Error(await responseError(response))
       }
       const result = await response.json() as { answer: string }
-      setAnswer(result.answer)
       setChatHistory((current): ChatHistoryMessage[] => {
         const nextHistory: ChatHistoryMessage[] = [
           ...current,
-          { role: 'user', content: trimmedQuestion },
-          { role: 'assistant', content: result.answer },
+          { role: 'assistant' as const, content: result.answer },
         ]
         return nextHistory.slice(-12)
       })
       setChatState('idle')
     } catch (error: unknown) {
+      setChatHistory((current) => current.slice(0, -1))
       setChatError(error instanceof Error
         ? error.message
         : 'Could not get an answer. Please try again.')
@@ -197,6 +238,7 @@ function App() {
     connected: 'API connected',
     disconnected: 'API unavailable',
   }[apiState]
+  const suggestedQuestions = getSuggestedQuestions(report, chatHistory)
 
   return (
     <main className="app-shell">
@@ -322,32 +364,88 @@ function App() {
           </div>
           <span className="chat-badge">AI ASSISTANT</span>
         </div>
-        <form className="chat-form" onSubmit={handleChat} noValidate>
-          <label htmlFor="career-question">What would you like help with?</label>
-          <div className="chat-input-row">
-            <input
+        <div className="chat-panel">
+          <div className="chat-transcript" role="log" aria-live="polite" aria-label="Careerly conversation">
+            {chatHistory.length === 0 && chatState !== 'loading' && (
+              <div className="chat-empty-state">
+                <div className="chat-empty-icon" aria-hidden="true">C</div>
+                <div>
+                  <strong>Career guidance, in conversation</strong>
+                  <p>Ask about resume improvements, interview preparation, skill gaps, or your next career step.</p>
+                </div>
+              </div>
+            )}
+            {chatHistory.map((message, index) => (
+              <div
+                className={`chat-message chat-message--${message.role}`}
+                key={`${message.role}-${index}-${message.content.slice(0, 20)}`}
+              >
+                <span className="chat-avatar" aria-hidden="true">
+                  {message.role === 'assistant' ? 'C' : 'You'}
+                </span>
+                <div className="chat-bubble">
+                  {message.role === 'assistant' && <strong className="chat-author">Careerly</strong>}
+                  {message.role === 'assistant'
+                    ? <ChatMessageContent content={message.content} />
+                    : <p>{message.content}</p>}
+                </div>
+              </div>
+            ))}
+            {chatState === 'loading' && (
+              <div className="chat-message chat-message--assistant">
+                <span className="chat-avatar" aria-hidden="true">C</span>
+                <div className="chat-bubble chat-bubble--typing">
+                  <strong className="chat-author">Careerly</strong>
+                  <span className="typing-dots" aria-label="Careerly is thinking">
+                    <i /><i /><i />
+                  </span>
+                </div>
+              </div>
+            )}
+            <div ref={chatEndRef} />
+          </div>
+
+          <div className="chat-suggestions" aria-label="Suggested questions">
+            {suggestedQuestions.map((suggestion) => (
+              <button
+                type="button"
+                key={suggestion}
+                disabled={chatState === 'loading'}
+                onClick={() => {
+                  setQuestion(suggestion)
+                  chatInputRef.current?.focus()
+                }}
+              >
+                {suggestion}
+              </button>
+            ))}
+          </div>
+
+          <form className="chat-composer" onSubmit={handleChat} noValidate>
+            <label className="sr-only" htmlFor="career-question">What would you like help with?</label>
+            <textarea
+              ref={chatInputRef}
               id="career-question"
               name="question"
-              type="text"
+              rows={1}
               maxLength={MAX_QUESTION_LENGTH}
               value={question}
               onChange={(event) => setQuestion(event.target.value)}
-              placeholder="e.g. How can I prepare for a Java interview?"
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey) {
+                  event.preventDefault()
+                  event.currentTarget.form?.requestSubmit()
+                }
+              }}
+              placeholder="Ask Careerly anything about your career..."
             />
-            <button className="secondary-button" type="submit" disabled={chatState === 'loading'}>
-              {chatState === 'loading' ? 'Thinking…' : 'Ask'}
-              {chatState !== 'loading' && <span aria-hidden="true">↗</span>}
+            <button className="chat-send-button" type="submit" disabled={chatState === 'loading'} aria-label={chatState === 'loading' ? 'Careerly is responding' : 'Send message'}>
+              <span aria-hidden="true">↑</span>
             </button>
-          </div>
-          <span className="field-hint">Questions are sent to your configured AI provider and may incur charges.</span>
+          </form>
+          <span className="chat-provider-note">AI can make mistakes. Review important career advice carefully.</span>
           {chatError && <p className="form-error" role="alert">{chatError}</p>}
-          {answer && (
-            <div className="chat-answer" aria-live="polite">
-              <strong>Careerly says</strong>
-              <p>{answer}</p>
-            </div>
-          )}
-        </form>
+        </div>
       </section>
 
       <footer className="page-footer">
@@ -356,6 +454,91 @@ function App() {
       </footer>
     </main>
   )
+}
+
+function renderInlineMarkdown(text: string): ReactNode[] {
+  const parts = text.split(/(\*\*[^*]+\*\*)/g)
+  return parts.map((part, index) => {
+    if (/^\*\*[^*]+\*\*$/.test(part)) {
+      return <strong key={index}>{part.slice(2, -2)}</strong>
+    }
+    return <span key={index}>{part}</span>
+  })
+}
+
+function ChatMessageContent({ content }: { content: string }) {
+  const lines = content.replace(/\r/g, '').split('\n')
+  const elements: ReactNode[] = []
+  let index = 0
+
+  while (index < lines.length) {
+    const line = lines[index].trim()
+    if (!line) {
+      index += 1
+      continue
+    }
+
+    if (line.startsWith('### ')) {
+      elements.push(<h4 key={index}>{renderInlineMarkdown(line.slice(4))}</h4>)
+      index += 1
+      continue
+    }
+    if (line.startsWith('## ')) {
+      elements.push(<h3 key={index}>{renderInlineMarkdown(line.slice(3))}</h3>)
+      index += 1
+      continue
+    }
+    if (/^\|.*\|$/.test(line) && index + 1 < lines.length && /^\|(?:\s*:?-+:?\s*\|)+$/.test(lines[index + 1].trim())) {
+      const headerCells = line.slice(1, -1).split('|').map((cell) => cell.trim())
+      const bodyRows: string[][] = []
+      index += 2
+      while (index < lines.length && /^\|.*\|$/.test(lines[index].trim())) {
+        bodyRows.push(lines[index].trim().slice(1, -1).split('|').map((cell) => cell.trim()))
+        index += 1
+      }
+      elements.push(
+        <div className="chat-table-wrap" key={`table-${index}`}>
+          <table className="chat-table">
+            <thead><tr>{headerCells.map((cell, cellIndex) => <th key={cellIndex}>{renderInlineMarkdown(cell)}</th>)}</tr></thead>
+            <tbody>{bodyRows.map((row, rowIndex) => <tr key={rowIndex}>{row.map((cell, cellIndex) => <td key={cellIndex}>{renderInlineMarkdown(cell)}</td>)}</tr>)}</tbody>
+          </table>
+        </div>,
+      )
+      continue
+    }
+    if (/^[-*]\s+/.test(line)) {
+      const items: ReactNode[] = []
+      while (index < lines.length && /^[-*]\s+/.test(lines[index].trim())) {
+        items.push(<li key={index}>{renderInlineMarkdown(lines[index].trim().replace(/^[-*]\s+/, ''))}</li>)
+        index += 1
+      }
+      elements.push(<ul key={`list-${index}`}>{items}</ul>)
+      continue
+    }
+    if (/^\d+[.)]\s+/.test(line)) {
+      const items: ReactNode[] = []
+      while (index < lines.length && /^\d+[.)]\s+/.test(lines[index].trim())) {
+        items.push(<li key={index}>{renderInlineMarkdown(lines[index].trim().replace(/^\d+[.)]\s+/, ''))}</li>)
+        index += 1
+      }
+      elements.push(<ol key={`ordered-${index}`}>{items}</ol>)
+      continue
+    }
+
+    const paragraphLines = [line]
+    index += 1
+    while (index < lines.length) {
+      const next = lines[index].trim()
+      if (!next || /^[-*]\s+/.test(next) || /^\d+[.)]\s+/.test(next) || /^#{2,3}\s/.test(next) || /^\|.*\|$/.test(next)) {
+        break
+      }
+      paragraphLines.push(next)
+      index += 1
+    }
+    elements.push(<p key={`paragraph-${index}`}>{renderInlineMarkdown(paragraphLines.join(' '))}</p>)
+  }
+
+  return <div className="chat-formatted-content">{elements}</div>
 }
 
 function MatchResults({ report }: { report: MatchReport }) {

@@ -131,7 +131,7 @@ describe('Careerly', () => {
     render(<App />)
 
     await user.type(screen.getByLabelText(/what would you like help with/i), 'How do I prepare?')
-    await user.click(screen.getByRole('button', { name: /^ask$/i }))
+    await user.click(screen.getByRole('button', { name: /send message/i }))
 
     expect(await screen.findByText('Practice explaining your Java projects.')).toBeInTheDocument()
     const request = fetchMock.mock.calls.find(([input]) => String(input).endsWith('/api/ai/chat'))
@@ -143,11 +143,20 @@ describe('Careerly', () => {
     }))
   })
 
+  it('offers and selects suggested questions', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.click(screen.getByRole('button', { name: 'What skills should I learn next?' }))
+
+    expect(screen.getByLabelText(/what would you like help with/i)).toHaveValue('What skills should I learn next?')
+  })
+
   it('displays a chat error and enforces question validation', async () => {
     const user = userEvent.setup()
     render(<App />)
 
-    await user.click(screen.getByRole('button', { name: /^ask$/i }))
+    await user.click(screen.getByRole('button', { name: /send message/i }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Enter a question to continue.')
     await waitFor(() => {
       expect(fetchMock.mock.calls.filter(([input]) => String(input).endsWith('/api/ai/chat'))).toHaveLength(0)
