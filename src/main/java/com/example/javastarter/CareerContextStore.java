@@ -15,6 +15,14 @@ public class CareerContextStore {
     private final Map<String, StoredContext> contexts = new ConcurrentHashMap<>();
 
     public void store(String contextId, String resumeText, String jobDescription) {
+        store(contextId, resumeText, jobDescription, null);
+    }
+
+    public void store(
+            String contextId,
+            String resumeText,
+            String jobDescription,
+            MatchReport report) {
         if (contextId == null || contextId.isBlank()) {
             return;
         }
@@ -28,8 +36,81 @@ public class CareerContextStore {
         String boundedJobDescription = jobDescription == null
                 ? ""
                 : jobDescription.substring(0, Math.min(jobDescription.length(), 30_000));
+
+        String resumeSummary = buildResumeSummary(boundedResume, report);
+        String jobDescriptionSummary = buildJobDescriptionSummary(boundedJobDescription, report);
+        String matchSummary = buildMatchSummary(report);
         contexts.put(contextId, new StoredContext(
-                new CareerContext(boundedResume, boundedJobDescription), Instant.now()));
+                new CareerContext(
+                        boundedResume,
+                        boundedJobDescription,
+                        resumeSummary,
+                        jobDescriptionSummary,
+                        matchSummary),
+                Instant.now()));
+    }
+
+    private String buildResumeSummary(String resumeText, MatchReport report) {
+        StringBuilder summary = new StringBuilder();
+        if (report != null && report.matchedSkills() != null && !report.matchedSkills().isEmpty()) {
+            summary.append("Verified resume evidence:\n");
+            for (MatchReport.SkillMatch match : report.matchedSkills()) {
+                summary.append("- ").append(match.skill()).append(": ")
+                        .append(match.evidence()).append('\n');
+                if (summary.length() >= 3_800) {
+                    break;
+                }
+            }
+        }
+        if (summary.length() == 0 && !resumeText.isBlank()) {
+            summary.append("Resume context: ")
+                    .append(resumeText.substring(0, Math.min(resumeText.length(), 3_800)));
+        }
+        return truncate(summary.toString(), 4_000);
+    }
+
+    private String buildJobDescriptionSummary(String jobDescription, MatchReport report) {
+        StringBuilder summary = new StringBuilder();
+        if (report != null && report.skillGaps() != null && !report.skillGaps().isEmpty()) {
+            summary.append("Role gaps and priorities:\n");
+            for (MatchReport.SkillGap gap : report.skillGaps()) {
+                summary.append("- ").append(gap.skill()).append(" (")
+                        .append(gap.evidenceStatus()).append("): ")
+                        .append(gap.recommendation()).append('\n');
+                if (summary.length() >= 1_800) {
+                    break;
+                }
+            }
+        }
+        summary.append("Job description context:\n");
+        summary.append(jobDescription.substring(0, Math.min(jobDescription.length(), 2_000)));
+        return truncate(summary.toString(), 4_000);
+    }
+
+    private String buildMatchSummary(MatchReport report) {
+        if (report == null) {
+            return "";
+        }
+        StringBuilder summary = new StringBuilder();
+        summary.append("Match score: ").append(report.matchScore()).append("/100\n")
+                .append("Explanation: ").append(report.scoreExplanation()).append('\n')
+                .append("Summary: ").append(report.summary()).append('\n');
+
+        if (report.resumeImprovements() != null && !report.resumeImprovements().isEmpty()) {
+            summary.append("Priority resume improvements:\n");
+            report.resumeImprovements().stream().limit(5).forEach(item ->
+                    summary.append("- ").append(item).append('\n'));
+        }
+        if (report.careerInsights() != null && !report.careerInsights().isEmpty()) {
+            summary.append("Career insights:\n");
+            report.careerInsights().stream().limit(5).forEach(item ->
+                    summary.append("- ").append(item).append('\n'));
+        }
+        return truncate(summary.toString(), 3_000);
+    }
+
+    private String truncate(String value, int limit) {
+        return value == null ? "" : value.substring(0, Math.min(value.length(), limit));
     }
 
     public Optional<CareerContext> get(String contextId) {

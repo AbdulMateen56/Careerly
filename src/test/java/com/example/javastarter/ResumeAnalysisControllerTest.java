@@ -13,6 +13,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import static com.example.javastarter.ResumeTextExtractorTest.docxFile;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
@@ -53,6 +54,31 @@ class ResumeAnalysisControllerTest {
     }
 
     @Test
+    void normalizesOversizedAndExcessHistoryInsteadOfRejectingTheChat() throws Exception {
+        String longAnswer = "a".repeat(5_000);
+        given(resumeAnalysisService.ask(
+                eq("Continue with my learning plan"),
+                argThat(history -> history != null
+                        && history.size() == 8
+                        && history.stream().allMatch(message -> message.content().length() <= 4_000))))
+                .willReturn("Here is your normalized follow-up.");
+
+        String historyJson = java.util.stream.IntStream.range(0, 9)
+                .mapToObj(index -> index == 8
+                        ? "{\"role\":\"assistant\",\"content\":\"" + longAnswer + "\"}"
+                        : "{\"role\":\"user\",\"content\":\"message \"}"
+                        )
+                .collect(java.util.stream.Collectors.joining(","));
+
+        mockMvc.perform(post("/api/ai/chat")
+                        .contentType("application/json")
+                        .content("{\"question\":\"Continue with my learning plan\",\"history\":["
+                                + historyJson + "],\"conversationId\":\"none\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.answer").value("Here is your normalized follow-up."));
+    }
+
+    @Test
     void usesResumeAndJobDescriptionContextForLaterChat() throws Exception {
         String jobDescription = "Java engineer role";
         MatchReport report = new MatchReport(
@@ -71,9 +97,14 @@ class ResumeAnalysisControllerTest {
                 .andExpect(status().isOk());
 
         given(resumeAnalysisService.ask(
-                "Which resume bullet should I improve?",
-                List.of(),
-                new CareerContext("Built Java backend services.", jobDescription)))
+                eq("Which resume bullet should I improve?"),
+                eq(List.of()),
+                argThat(context -> context != null
+                        && context.resumeText().equals("Built Java backend services.")
+                        && context.jobDescription().equals(jobDescription)
+                        && context.matchSummary().contains("Match score: 82/100")
+                        && context.resumeSummary().contains("Resume context:")
+                        && context.jobDescriptionSummary().contains("Job description context:"))))
                 .willReturn("Improve the bullet with a measurable result.");
 
         mockMvc.perform(post("/api/ai/chat")
