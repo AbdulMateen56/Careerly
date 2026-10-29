@@ -27,10 +27,15 @@ public class AiChatController {
 
     private final ResumeAnalysisService resumeAnalysisService;
     private final ChatRateLimiter rateLimiter;
+    private final CareerContextStore careerContextStore;
 
-    public AiChatController(ResumeAnalysisService resumeAnalysisService, ChatRateLimiter rateLimiter) {
+    public AiChatController(
+            ResumeAnalysisService resumeAnalysisService,
+            ChatRateLimiter rateLimiter,
+            CareerContextStore careerContextStore) {
         this.resumeAnalysisService = resumeAnalysisService;
         this.rateLimiter = rateLimiter;
+        this.careerContextStore = careerContextStore;
     }
 
     @PostMapping
@@ -46,8 +51,8 @@ public class AiChatController {
         }
 
         List<ChatMessage> history = request.history() == null ? List.of() : request.history();
-        if (history.size() > 8) {
-            throw new ChatGuardrailException("Chat history is limited to 8 messages.");
+        if (history.size() > 12) {
+            throw new ChatGuardrailException("Chat history is limited to 12 messages.");
         }
         for (ChatMessage message : history) {
             if (message == null || message.role() == null || message.content() == null) {
@@ -67,9 +72,15 @@ public class AiChatController {
                 : forwardedFor.split(",", 2)[0].trim().toLowerCase(Locale.ROOT);
         rateLimiter.enforceLimit(clientKey);
 
-        String answer = history.isEmpty()
-                ? resumeAnalysisService.ask(question)
-                : resumeAnalysisService.ask(question, history);
+        CareerContext context = careerContextStore.get(request.conversationId()).orElse(null);
+        String answer;
+        if (context != null) {
+            answer = resumeAnalysisService.ask(question, history, context);
+        } else if (history.isEmpty()) {
+            answer = resumeAnalysisService.ask(question);
+        } else {
+            answer = resumeAnalysisService.ask(question, history);
+        }
         return new ChatResponse(answer);
     }
 
@@ -77,7 +88,7 @@ public class AiChatController {
             @NotBlank(message = "Question must not be blank.")
             @Size(max = 4_000, message = "Question must be 4,000 characters or fewer.")
             String question,
-            @Size(max = 8, message = "Chat history is limited to 8 messages.")
+            @Size(max = 12, message = "Chat history is limited to 12 messages.")
             List<ChatMessage> history,
             @Size(max = 64, message = "Conversation ID is too long.")
             String conversationId) {

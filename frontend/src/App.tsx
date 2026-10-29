@@ -88,6 +88,9 @@ function App() {
     event.preventDefault()
     setAnalysisError('')
     setReport(null)
+    setChatHistory([])
+    setAnswer('')
+    setChatError('')
 
     if (!resume) {
       setAnalysisError('Choose a PDF or DOCX resume to continue.')
@@ -118,6 +121,7 @@ function App() {
     formData.append('resume', resume)
     formData.append('jobDescription', jobDescription.trim())
     formData.append('consentToExternalProcessing', 'true')
+    formData.append('conversationId', conversationId)
 
     setAnalysisState('loading')
     try {
@@ -162,7 +166,7 @@ function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           question: trimmedQuestion,
-          history: chatHistory.slice(-8),
+          history: chatHistory.slice(-12),
           conversationId,
         }),
       })
@@ -177,7 +181,7 @@ function App() {
           { role: 'user', content: trimmedQuestion },
           { role: 'assistant', content: result.answer },
         ]
-        return nextHistory.slice(-8)
+        return nextHistory.slice(-12)
       })
       setChatState('idle')
     } catch (error: unknown) {
@@ -217,7 +221,7 @@ function App() {
           </p>
           <div className="hero-note">
             <span className="note-icon" aria-hidden="true">✳</span>
-            <p><strong>Your experience stays yours.</strong><br />Your resume is processed for this analysis, not saved.</p>
+            <p><strong>Your experience stays yours.</strong><br />Resume and job context are held temporarily for chat, then expire after 30 minutes.</p>
           </div>
         </div>
         <aside className="hero-aside">
@@ -299,7 +303,7 @@ function App() {
           {analysisError && <p className="form-error" role="alert">{analysisError}</p>}
 
           <div className="form-actions">
-            <span className="privacy-hint">Your files are not stored by this app.</span>
+            <span className="privacy-hint">Resume context is temporary and expires after 30 minutes.</span>
             <button className="primary-button" type="submit" disabled={analysisState === 'loading'}>
               {analysisState === 'loading' ? 'Analyzing your match…' : 'Analyze my match'}
               {analysisState !== 'loading' && <span aria-hidden="true">↗</span>}

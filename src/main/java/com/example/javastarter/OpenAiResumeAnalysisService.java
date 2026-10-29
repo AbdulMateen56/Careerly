@@ -136,16 +136,45 @@ public class OpenAiResumeAnalysisService implements ResumeAnalysisService {
         }
 
         StringBuilder prompt = new StringBuilder("<conversation_context>\n");
-        for (ChatMessage message : boundedHistory) {
-            prompt.append('<').append(message.role()).append('>')
-                    .append(escapePromptContent(message.content()))
-                    .append("</").append(message.role()).append('>').append('\n');
-        }
+        appendHistory(prompt, boundedHistory);
         prompt.append("</conversation_context>\n\n<current_question>\n")
                 .append(escapePromptContent(question))
                 .append("\n</current_question>");
 
         return callTextPrompt(CHAT_SYSTEM_PROMPT, prompt.toString(), "answer the question");
+    }
+
+    @Override
+    public String ask(String question, List<ChatMessage> history, CareerContext context) {
+        StringBuilder prompt = new StringBuilder();
+        if (context != null) {
+            prompt.append("<resume_context>\n")
+                    .append(escapePromptContent(context.resumeText()))
+                    .append("\n</resume_context>\n\n")
+                    .append("<job_description_context>\n")
+                    .append(escapePromptContent(context.jobDescription()))
+                    .append("\n</job_description_context>\n\n");
+        }
+
+        List<ChatMessage> boundedHistory = boundedHistory(history);
+        if (!boundedHistory.isEmpty()) {
+            prompt.append("<conversation_context>\n");
+            appendHistory(prompt, boundedHistory);
+            prompt.append("</conversation_context>\n\n");
+        }
+        prompt.append("<current_question>\n")
+                .append(escapePromptContent(question))
+                .append("\n</current_question>");
+
+        return callTextPrompt(CHAT_SYSTEM_PROMPT, prompt.toString(), "answer the question");
+    }
+
+    private void appendHistory(StringBuilder prompt, List<ChatMessage> boundedHistory) {
+        for (ChatMessage message : boundedHistory) {
+            prompt.append('<').append(message.role()).append('>')
+                    .append(escapePromptContent(message.content()))
+                    .append("</").append(message.role()).append('>').append('\n');
+        }
     }
 
     private List<ChatMessage> boundedHistory(List<ChatMessage> history) {
@@ -155,10 +184,10 @@ public class OpenAiResumeAnalysisService implements ResumeAnalysisService {
 
         int totalCharacters = 0;
         List<ChatMessage> selected = new ArrayList<>();
-        for (int index = history.size() - 1; index >= 0 && selected.size() < 8; index--) {
+        for (int index = history.size() - 1; index >= 0 && selected.size() < 12; index--) {
             ChatMessage message = history.get(index);
             int contentLength = message.content() == null ? 0 : message.content().length();
-            if (totalCharacters + contentLength > 12_000) {
+            if (totalCharacters + contentLength > 40_000) {
                 break;
             }
             selected.add(0, message);

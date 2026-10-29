@@ -5,6 +5,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -21,12 +22,15 @@ import static org.springframework.http.MediaType.MULTIPART_FORM_DATA_VALUE;
 public class ResumeAnalysisController {
     private final ResumeTextExtractor resumeTextExtractor;
     private final ResumeAnalysisService resumeAnalysisService;
+    private final CareerContextStore careerContextStore;
 
     public ResumeAnalysisController(
             ResumeTextExtractor resumeTextExtractor,
-            ResumeAnalysisService resumeAnalysisService) {
+            ResumeAnalysisService resumeAnalysisService,
+            CareerContextStore careerContextStore) {
         this.resumeTextExtractor = resumeTextExtractor;
         this.resumeAnalysisService = resumeAnalysisService;
+        this.careerContextStore = careerContextStore;
     }
 
     @PostMapping(consumes = MULTIPART_FORM_DATA_VALUE)
@@ -41,8 +45,17 @@ public class ResumeAnalysisController {
             @RequestParam("jobDescription") @NotBlank @Size(max = 30_000) String jobDescription,
             @RequestParam("consentToExternalProcessing")
                     @AssertTrue(message = "Consent to send resume content to OpenAI is required.")
-                    boolean consentToExternalProcessing) {
+                    boolean consentToExternalProcessing,
+            @RequestParam(value = "conversationId", required = false)
+                    @Size(max = 64, message = "Conversation ID is too long.")
+                    String conversationId,
+            HttpServletResponse httpResponse) {
         String resumeText = resumeTextExtractor.extract(resume);
-        return resumeAnalysisService.analyze(resumeText, jobDescription.strip());
+        MatchReport report = resumeAnalysisService.analyze(resumeText, jobDescription.strip());
+        if (conversationId != null && !conversationId.isBlank()) {
+            careerContextStore.store(conversationId, resumeText, jobDescription.strip());
+            httpResponse.setHeader("X-Careerly-Context-Id", conversationId);
+        }
+        return report;
     }
 }

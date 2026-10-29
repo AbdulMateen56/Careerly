@@ -88,6 +88,7 @@ describe('Careerly', () => {
     expect(request?.[1]?.body).toBeInstanceOf(FormData)
     expect((request?.[1]?.body as FormData).get('jobDescription')).toBe('Java developer')
     expect((request?.[1]?.body as FormData).get('consentToExternalProcessing')).toBe('true')
+    expect((request?.[1]?.body as FormData).get('conversationId')).toEqual(expect.any(String))
   })
 
   it('shows provider errors from resume analysis', async () => {

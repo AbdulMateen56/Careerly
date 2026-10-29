@@ -11,5 +11,9 @@ public interface ResumeAnalysisService {
         return ask(question);
     }
 
+    default String ask(String question, List<ChatMessage> history, CareerContext context) {
+        return ask(question, history);
+    }
+
     String testConnection();
 }

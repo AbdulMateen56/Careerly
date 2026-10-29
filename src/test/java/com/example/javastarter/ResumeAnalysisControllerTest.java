@@ -27,7 +27,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
                 AiChatController.class
         },
         properties = "app.ai-test.enabled=true")
-@Import({ResumeTextExtractor.class, ApiExceptionHandler.class, ChatRateLimiter.class})
+@Import({ResumeTextExtractor.class, ApiExceptionHandler.class, ChatRateLimiter.class, CareerContextStore.class})
 class ResumeAnalysisControllerTest {
     @Autowired
     private MockMvc mockMvc;
@@ -50,6 +50,44 @@ class ResumeAnalysisControllerTest {
                         .value("Review Java fundamentals and practice explaining your projects."));
 
         verify(resumeAnalysisService).ask("How do I prepare for a Java interview?");
+    }
+
+    @Test
+    void usesResumeAndJobDescriptionContextForLaterChat() throws Exception {
+        String jobDescription = "Java engineer role";
+        MatchReport report = new MatchReport(
+                82,
+                "Strong evidence of required Java experience.",
+                "The resume aligns well with the role.",
+                List.of(), List.of(), List.of(), List.of());
+        given(resumeAnalysisService.analyze(contains("Built Java backend services."), eq(jobDescription)))
+                .willReturn(report);
+
+        mockMvc.perform(multipart("/api/analyze")
+                        .file(docxFile("Built Java backend services."))
+                        .param("jobDescription", jobDescription)
+                        .param("consentToExternalProcessing", "true")
+                        .param("conversationId", "context-123"))
+                .andExpect(status().isOk());
+
+        given(resumeAnalysisService.ask(
+                "Which resume bullet should I improve?",
+                List.of(),
+                new CareerContext("Built Java backend services.", jobDescription)))
+                .willReturn("Improve the bullet with a measurable result.");
+
+        mockMvc.perform(post("/api/ai/chat")
+                        .contentType("application/json")
+                        .content("""
+                                {
+                                  "question":"Which resume bullet should I improve?",
+                                  "history":[],
+                                  "conversationId":"context-123"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.answer")
+                        .value("Improve the bullet with a measurable result."));
     }
 
     @Test
