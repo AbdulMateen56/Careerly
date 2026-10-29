@@ -31,6 +31,7 @@ type ApiError = {
 const MAX_FILE_SIZE = 10 * 1024 * 1024
 const MAX_JOB_DESCRIPTION_LENGTH = 30_000
 const MAX_QUESTION_LENGTH = 4_000
+const MAX_HISTORY_MESSAGE_LENGTH = 4_000
 const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8080')
   .replace(/\/$/, '')
 
@@ -42,6 +43,21 @@ async function responseError(response: Response) {
 function isSupportedResume(file: File) {
   const name = file.name.toLowerCase()
   return name.endsWith('.pdf') || name.endsWith('.docx')
+}
+
+function normalizeHistoryMessage(content: string) {
+  if (content.length <= MAX_HISTORY_MESSAGE_LENGTH) {
+    return content
+  }
+  const marker = '\n\n[Earlier response shortened for chat context.]'
+  return `${content.substring(0, MAX_HISTORY_MESSAGE_LENGTH - marker.length)}${marker}`
+}
+
+function normalizeHistory(history: ChatHistoryMessage[]) {
+  return history.slice(-8).map((message) => ({
+    role: message.role,
+    content: normalizeHistoryMessage(message.content),
+  }))
 }
 
 function getSuggestedQuestions(report: MatchReport | null, chatHistory: ChatHistoryMessage[]): string[] {
@@ -95,6 +111,7 @@ function App() {
         && (message.role === 'user' || message.role === 'assistant')
         && 'content' in message
         && typeof message.content === 'string')
+        .map((message) => ({ ...message, content: normalizeHistoryMessage(message.content) }))
         .slice(-12)
     } catch {
       return []
@@ -249,7 +266,7 @@ function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           question: trimmedQuestion,
-          history: chatHistory.slice(-12),
+          history: normalizeHistory(chatHistory),
           conversationId,
         }),
       })
