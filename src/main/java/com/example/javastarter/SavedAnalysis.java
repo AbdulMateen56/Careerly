@@ -33,19 +33,41 @@ public class SavedAnalysis {
     @Column(name = "match_report_json", nullable = false)
     private String matchReportJson;
 
+    @Lob
+    @Column(name = "resume_text")
+    private String resumeText;
+
+    @Column(name = "resume_file_name", length = 255)
+    private String resumeFileName;
+
+    @Lob
+    @Column(name = "chat_history_json")
+    private String chatHistoryJson;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
     protected SavedAnalysis() {
     }
 
-    public SavedAnalysis(UUID userId, String title, String jobDescription, int matchScore, String matchReportJson) {
+    public SavedAnalysis(
+            UUID userId,
+            String title,
+            String jobDescription,
+            int matchScore,
+            String matchReportJson,
+            String resumeText,
+            String resumeFileName,
+            String chatHistoryJson) {
         this.id = UUID.randomUUID();
         this.userId = userId;
         this.title = title;
         this.jobDescription = jobDescription;
         this.matchScore = matchScore;
         this.matchReportJson = matchReportJson;
+        this.resumeText = resumeText;
+        this.resumeFileName = resumeFileName;
+        this.chatHistoryJson = chatHistoryJson;
         this.createdAt = Instant.now();
     }
 
@@ -55,5 +77,8 @@ public class SavedAnalysis {
     public String getJobDescription() { return jobDescription; }
     public int getMatchScore() { return matchScore; }
     public String getMatchReportJson() { return matchReportJson; }
+    public String getResumeText() { return resumeText; }
+    public String getResumeFileName() { return resumeFileName; }
+    public String getChatHistoryJson() { return chatHistoryJson; }
     public Instant getCreatedAt() { return createdAt; }
 }

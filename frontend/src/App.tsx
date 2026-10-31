@@ -12,6 +12,8 @@ type SavedAnalysis = {
   jobDescription: string
   matchScore: number
   createdAt: string
+  resumeFileName?: string
+  chatHistoryJson?: string
   report: MatchReport
 }
 
@@ -115,6 +117,7 @@ function getSuggestedQuestions(report: MatchReport | null, chatHistory: ChatHist
 function App() {
   const [apiState, setApiState] = useState<ApiState>('checking')
   const [resume, setResume] = useState<File | null>(null)
+  const [restoredResumeName, setRestoredResumeName] = useState('')
   const [jobDescription, setJobDescription] = useState('')
   const [consent, setConsent] = useState(false)
   const [analysisState, setAnalysisState] = useState<RequestState>('idle')
@@ -383,13 +386,69 @@ function App() {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title, jobDescription: jobDescription.trim(), report }),
+        body: JSON.stringify({
+          title,
+          jobDescription: jobDescription.trim(),
+          resumeFileName: resume?.name ?? restoredResumeName ?? undefined,
+          conversationId,
+          chatHistory: chatHistory.map((message) => ({ role: message.role, content: message.content })),
+          report,
+        }),
       })
       if (!response.ok) throw new Error(await responseError(response))
       await refreshSavedAnalyses()
       setAccountPanelOpen(true)
     } catch (error: unknown) {
       setChatError(error instanceof Error ? error.message : 'Could not save this analysis.')
+    }
+  }
+
+  async function handleRestoreSavedAnalysis(saved: SavedAnalysis) {
+    const newConversationId = generateConversationId()
+    try {
+      const response = await fetch(`${apiBaseUrl}/api/analyses/${encodeURIComponent(saved.id)}/restore`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversationId: newConversationId }),
+      })
+      if (!response.ok) throw new Error(await responseError(response))
+      const restored = await response.json() as SavedAnalysis
+      let restoredHistory: ChatHistoryMessage[] = []
+      try {
+        const parsed = JSON.parse(restored.chatHistoryJson ?? '[]') as unknown
+        if (Array.isArray(parsed)) {
+          restoredHistory = parsed.filter((message): message is ChatHistoryMessage =>
+            typeof message === 'object' && message !== null
+            && 'role' in message && (message.role === 'user' || message.role === 'assistant')
+            && 'content' in message && typeof message.content === 'string')
+            .map((message) => ({ role: message.role, content: normalizeHistoryMessage(message.content) }))
+            .slice(-12)
+        }
+      } catch {
+        restoredHistory = []
+      }
+
+      setReport(restored.report)
+      setJobDescription(restored.jobDescription)
+      setConversationId(newConversationId)
+      try {
+        sessionStorage.setItem(CONVERSATION_ID_STORAGE_KEY, newConversationId)
+        sessionStorage.setItem(CHAT_HISTORY_STORAGE_KEY, JSON.stringify(restoredHistory.slice(-12)))
+      } catch {
+        // Restored state remains available in memory if session storage is unavailable.
+      }
+      setChatHistory(restoredHistory)
+      setRestoredResumeName(restored.resumeFileName ?? 'Saved resume context')
+      setResume(null)
+      setConsent(true)
+      setContextUpdateMessage('Saved analysis restored, including resume and job context.')
+      setAccountPanelOpen(false)
+      window.requestAnimationFrame(() => {
+        document.querySelector('.workspace')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      })
+    } catch (error: unknown) {
+      setChatError(error instanceof Error ? error.message : 'Could not restore this analysis.')
     }
   }
 
@@ -639,10 +698,12 @@ function App() {
               <label className={`upload-box${resume ? ' upload-box--selected' : ''}`} htmlFor="resume">
                 <span className="upload-icon" aria-hidden="true">↑</span>
                 <span className="upload-copy">
-                  <strong>{resume ? resume.name : 'Choose your resume'}</strong>
+                  <strong>{resume ? resume.name : restoredResumeName || 'Choose your resume'}</strong>
                   <span>{resume
                     ? `${(resume.size / 1024).toFixed(0)} KB · Select to replace`
-                    : 'Select a file from your device'}
+                    : restoredResumeName
+                      ? 'Saved resume context restored · Select to replace'
+                      : 'Select a file from your device'}
                   </span>
                 </span>
                 <input
@@ -651,7 +712,9 @@ function App() {
                   type="file"
                   accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                   onChange={(event) => {
-                    setResume(event.target.files?.[0] ?? null)
+                    const selectedFile = event.target.files?.[0] ?? null
+                    setResume(selectedFile)
+                    if (selectedFile) setRestoredResumeName('')
                     setAnalysisError('')
                   }}
                 />
@@ -918,11 +981,15 @@ function App() {
                 <p className="saved-empty">No saved analyses yet. Save a result to find it here later.</p>
               ) : savedAnalyses.map((saved) => (
                 <article className="saved-analysis-card" key={saved.id}>
-                  <div>
+                  <button
+                    className="saved-analysis-open"
+                    type="button"
+                    onClick={() => void handleRestoreSavedAnalysis(saved)}
+                  >
                     <strong>{saved.title}</strong>
                     <span>{saved.matchScore}/100 · {new Date(saved.createdAt).toLocaleDateString()}</span>
-                  </div>
-                  <button type="button" onClick={() => void handleDeleteSavedAnalysis(saved.id)}>Delete</button>
+                  </button>
+                  <button className="saved-analysis-delete" type="button" onClick={() => void handleDeleteSavedAnalysis(saved.id)}>Delete</button>
                 </article>
               ))}
             </div>

@@ -1287,10 +1287,27 @@ height: 100%;
 
 .saved-analysis-card button {
   border: 0;
-  color: #a7473d;
   background: transparent;
-  font-size: 10px;
   cursor: pointer;
+}
+
+.saved-analysis-open {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+  text-align: left;
+  color: #243126;
+  font-size: 12px;
+}
+
+.saved-analysis-open:hover strong {
+  text-decoration: underline;
+}
+
+.saved-analysis-delete {
+  flex: none;
+  color: #a7473d;
+  font-size: 10px;
 }
 
 @media (prefers-reduced-motion: no-preference) {
