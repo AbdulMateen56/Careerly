@@ -71,6 +71,21 @@ public class AiChatController {
         return new ChatResponse(answer);
     }
 
+    @PostMapping("/context/clear")
+    @Operation(summary = "Clear temporary resume and job context for a conversation")
+    public ClearContextResponse clearContext(@Valid @RequestBody ClearContextRequest request) {
+        careerContextStore.delete(request.conversationId());
+        return new ClearContextResponse(true);
+    }
+
+    @PostMapping("/context/rotate")
+    @Operation(summary = "Move temporary resume and job context to a new conversation")
+    public RotateContextResponse rotateContext(@Valid @RequestBody RotateContextRequest request) {
+        boolean rotated = careerContextStore.rotate(
+                request.oldConversationId(), request.newConversationId());
+        return new RotateContextResponse(rotated);
+    }
+
     private List<ChatMessage> normalizeHistory(List<ChatMessage> history) {
         if (history == null || history.isEmpty()) {
             return List.of();
@@ -108,5 +123,26 @@ public class AiChatController {
     }
 
     public record ChatResponse(String answer) {
+    }
+
+    public record ClearContextRequest(
+            @NotBlank(message = "Conversation ID must not be blank.")
+            @Size(max = 64, message = "Conversation ID is too long.")
+            String conversationId) {
+    }
+
+    public record ClearContextResponse(boolean cleared) {
+    }
+
+    public record RotateContextRequest(
+            @NotBlank(message = "Old conversation ID must not be blank.")
+            @Size(max = 64, message = "Conversation ID is too long.")
+            String oldConversationId,
+            @NotBlank(message = "New conversation ID must not be blank.")
+            @Size(max = 64, message = "Conversation ID is too long.")
+            String newConversationId) {
+    }
+
+    public record RotateContextResponse(boolean rotated) {
     }
 }

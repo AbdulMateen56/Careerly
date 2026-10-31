@@ -618,6 +618,32 @@
   letter-spacing: 0.8px;
 }
 
+.chat-heading-actions {
+ display: flex;
+ align-items: center;
+ gap: 8px;
+}
+
+.new-chat-button {
+ border: 1px solid #dfe6da;
+ border-radius: 99px;
+ padding: 7px 11px;
+ color: #526457;
+ background: #ffffff;
+ font-size: 10px;
+ font-weight: 700;
+ cursor: pointer;
+}
+
+.new-chat-button:hover {
+ background: #f1f5ef;
+}
+
+.new-chat-button:disabled {
+ cursor: wait;
+ opacity: 0.55;
+}
+
 .sr-only {
  position: absolute;
  width: 1px;

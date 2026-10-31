@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class CareerContextStore {
-    private static final Duration TTL = Duration.ofMinutes(30);
+    private static final Duration TTL = Duration.ofHours(24);
 
     private final Map<String, StoredContext> contexts = new ConcurrentHashMap<>();
 
@@ -129,6 +129,33 @@ public class CareerContextStore {
 
         contexts.put(contextId, new StoredContext(stored.context(), Instant.now()));
         return Optional.of(stored.context());
+    }
+
+    public boolean rotate(String oldContextId, String newContextId) {
+        if (oldContextId == null || oldContextId.isBlank()
+                || newContextId == null || newContextId.isBlank()
+                || oldContextId.equals(newContextId)) {
+            return false;
+        }
+
+        StoredContext stored = contexts.get(oldContextId);
+        if (stored == null) {
+            return false;
+        }
+        if (stored.createdAt().plus(TTL).isBefore(Instant.now())) {
+            contexts.remove(oldContextId, stored);
+            return false;
+        }
+
+        contexts.put(newContextId, new StoredContext(stored.context(), Instant.now()));
+        contexts.remove(oldContextId, stored);
+        return true;
+    }
+
+    public void delete(String contextId) {
+        if (contextId != null && !contextId.isBlank()) {
+            contexts.remove(contextId);
+        }
     }
 
     private record StoredContext(CareerContext context, Instant createdAt) {

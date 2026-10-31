@@ -11,6 +11,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import static com.example.javastarter.ResumeTextExtractorTest.docxFile;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -35,6 +37,9 @@ class ResumeAnalysisControllerTest {
 
     @MockitoBean
     private ResumeAnalysisService resumeAnalysisService;
+
+    @Autowired
+    private CareerContextStore careerContextStore;
 
     @Test
     void returnsTheAiAnswerForAUserQuestion() throws Exception {
@@ -119,6 +124,38 @@ class ResumeAnalysisControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.answer")
                         .value("Improve the bullet with a measurable result."));
+    }
+
+    @Test
+    void clearsTemporaryCareerContextForAConversation() throws Exception {
+        mockMvc.perform(post("/api/ai/chat/context/clear")
+                        .contentType("application/json")
+                        .content("{\"conversationId\":\"context-123\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.cleared").value(true));
+    }
+
+    @Test
+    void rotatesTemporaryCareerContextToANewConversation() throws Exception {
+        careerContextStore.store("old-context", "Built Java backend services.", "Java engineer role");
+
+        mockMvc.perform(post("/api/ai/chat/context/rotate")
+                        .contentType("application/json")
+                        .content("{\"oldConversationId\":\"old-context\",\"newConversationId\":\"new-context\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.rotated").value(true));
+
+        assertFalse(careerContextStore.get("old-context").isPresent());
+        assertTrue(careerContextStore.get("new-context").isPresent());
+    }
+
+    @Test
+    void reportsWhenThereIsNoOldContextToRotate() throws Exception {
+        mockMvc.perform(post("/api/ai/chat/context/rotate")
+                        .contentType("application/json")
+                        .content("{\"oldConversationId\":\"missing-context\",\"newConversationId\":\"new-context\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.rotated").value(false));
     }
 
     @Test

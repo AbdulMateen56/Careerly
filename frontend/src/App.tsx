@@ -53,6 +53,12 @@ function normalizeHistoryMessage(content: string) {
   return `${content.substring(0, MAX_HISTORY_MESSAGE_LENGTH - marker.length)}${marker}`
 }
 
+function generateConversationId() {
+  return typeof globalThis.crypto?.randomUUID === 'function'
+    ? globalThis.crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`
+}
+
 function normalizeHistory(history: ChatHistoryMessage[]) {
   return history.slice(-8).map((message) => ({
     role: message.role,
@@ -120,20 +126,16 @@ function App() {
   const [contextUpdateMessage, setContextUpdateMessage] = useState('')
   const chatEndRef = useRef<HTMLDivElement | null>(null)
   const chatInputRef = useRef<HTMLTextAreaElement | null>(null)
-  const [conversationId] = useState(() => {
+  const [conversationId, setConversationId] = useState(() => {
     try {
       const savedConversationId = sessionStorage.getItem(CONVERSATION_ID_STORAGE_KEY)
       if (savedConversationId) return savedConversationId
 
-      const generatedId = typeof globalThis.crypto?.randomUUID === 'function'
-        ? globalThis.crypto.randomUUID()
-        : `${Date.now()}-${Math.random().toString(36).slice(2)}`
+      const generatedId = generateConversationId()
       sessionStorage.setItem(CONVERSATION_ID_STORAGE_KEY, generatedId)
       return generatedId
     } catch {
-      return typeof globalThis.crypto?.randomUUID === 'function'
-        ? globalThis.crypto.randomUUID()
-        : `${Date.now()}-${Math.random().toString(36).slice(2)}`
+      return generateConversationId()
     }
   })
 
@@ -179,6 +181,12 @@ function App() {
     }
     const clearHistoryAfterConfirmedUnload = () => {
       try {
+        if (typeof navigator.sendBeacon === 'function') {
+          navigator.sendBeacon(
+            `${apiBaseUrl}/api/ai/chat/context/clear`,
+            new Blob([JSON.stringify({ conversationId })], { type: 'application/json' }),
+          )
+        }
         sessionStorage.removeItem(CHAT_HISTORY_STORAGE_KEY)
         sessionStorage.removeItem(CONVERSATION_ID_STORAGE_KEY)
       } catch {
@@ -192,13 +200,59 @@ function App() {
       window.removeEventListener('beforeunload', confirmHistoryLoss)
       window.removeEventListener('pagehide', clearHistoryAfterConfirmedUnload)
     }
-  }, [chatHistory.length])
+  }, [chatHistory.length, conversationId])
 
   useEffect(() => {
     if (typeof chatEndRef.current?.scrollIntoView === 'function') {
       chatEndRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
     }
   }, [chatHistory, chatState])
+
+  async function handleNewChat() {
+    if (chatState === 'loading') {
+      return
+    }
+    if (chatHistory.length > 0
+      && !window.confirm('Start a new chat? This conversation history will be cleared, but your resume and job context will be retained.')) {
+      return
+    }
+
+    const newConversationId = generateConversationId()
+    try {
+      const response = await fetch(`${apiBaseUrl}/api/ai/chat/context/rotate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          oldConversationId: conversationId,
+          newConversationId,
+        }),
+      })
+      if (!response.ok) {
+        throw new Error(await responseError(response))
+      }
+      const rotation = await response.json() as { rotated?: boolean }
+      if (rotation.rotated !== true) {
+        throw new Error('Resume and job context could not be moved. Your current conversation was preserved.')
+      }
+
+      setConversationId(newConversationId)
+      try {
+        sessionStorage.setItem(CONVERSATION_ID_STORAGE_KEY, newConversationId)
+      } catch {
+        // The new conversation remains available in memory if browser storage is unavailable.
+      }
+      setChatHistory([])
+      setQuestion('')
+      setChatError('')
+      setChatState('idle')
+      setContextUpdateMessage('New chat started. Resume and job context are retained.')
+    } catch (error: unknown) {
+      setChatError(error instanceof Error
+        ? error.message
+        : 'Could not start a new chat. Your current conversation was preserved.')
+      setChatState('error')
+    }
+  }
 
   async function handleAnalyze(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -347,7 +401,7 @@ function App() {
           </p>
           <div className="hero-note">
             <span className="note-icon" aria-hidden="true">✳</span>
-            <p><strong>Your experience stays yours.</strong><br />Resume and job context are held temporarily for chat, then expire after 30 minutes.</p>
+            <p><strong>Your experience stays yours.</strong><br />Resume and job context are kept only for this browser-tab conversation and cleared when the session ends.</p>
           </div>
         </div>
         <aside className="hero-aside">
@@ -429,7 +483,7 @@ function App() {
           {analysisError && <p className="form-error" role="alert">{analysisError}</p>}
 
           <div className="form-actions">
-            <span className="privacy-hint">Resume context is temporary and expires after 30 minutes.</span>
+            <span className="privacy-hint">Resume context lasts only for this conversation session.</span>
             <button className="primary-button" type="submit" disabled={analysisState === 'loading'}>
               {analysisState === 'loading' ? 'Analyzing your match…' : 'Analyze my match'}
               {analysisState !== 'loading' && <span aria-hidden="true">↗</span>}
@@ -446,7 +500,17 @@ function App() {
             <p className="eyebrow">A LITTLE EXTRA GUIDANCE</p>
             <h2 id="chat-title">Ask a career question.</h2>
           </div>
-          <span className="chat-badge">AI ASSISTANT</span>
+          <div className="chat-heading-actions">
+            <span className="chat-badge">AI ASSISTANT</span>
+            <button
+              className="new-chat-button"
+              type="button"
+              onClick={handleNewChat}
+              disabled={chatState === 'loading'}
+            >
+              + New chat
+            </button>
+          </div>
         </div>
         <div className="chat-panel">
           <div className="chat-transcript" role="log" aria-live="polite" aria-label="Careerly conversation">
