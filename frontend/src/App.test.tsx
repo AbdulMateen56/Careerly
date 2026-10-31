@@ -312,7 +312,6 @@ describe('Careerly', () => {
   })
 
   it('shows dashboard metrics and saved-analysis quick actions for a signed-in user', async () => {
-    const user = userEvent.setup()
     const savedReport = {
       ...report,
       resumeImprovements: ['Move Java experience higher.', 'Add measurable results.'],
@@ -339,17 +338,12 @@ describe('Careerly', () => {
     })
     render(<App />)
 
-    await user.click(await screen.findByRole('button', { name: 'Alex' }))
-
-    expect(screen.getByRole('heading', { name: 'Welcome back, Alex.' })).toBeInTheDocument()
-    expect(screen.getByLabelText('Career dashboard summary')).toHaveTextContent('Saved analyses1')
-    expect(screen.getByLabelText('Career dashboard summary')).toHaveTextContent('Average match82/100')
+    expect(await screen.findByRole('heading', { name: 'Welcome back, Alex.' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Career dashboard summary')).toHaveTextContent('Analyses saved1')
+    expect(screen.getByLabelText('Career dashboard summary')).toHaveTextContent('Average match score82%')
     expect(screen.getByText('Kubernetes')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Analyze a new role' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Analyze new opportunity' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Continue latest analysis' })).toBeInTheDocument()
-
-    await user.type(screen.getByRole('searchbox', { name: 'Search saved analyses' }), 'missing role')
-    expect(screen.getByText('No saved analyses match your search.')).toBeInTheDocument()
   })
 
   it('offers password reset from the sign-in dialog', async () => {

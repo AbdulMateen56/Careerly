@@ -40,6 +40,12 @@ class ResumeAnalysisControllerTest {
     @MockitoBean
     private ResumeAnalysisService resumeAnalysisService;
 
+    @MockitoBean
+    private ResumeVaultRepository resumeVaultRepository;
+
+    @MockitoBean
+    private UserAccountRepository userAccountRepository;
+
     @Autowired
     private CareerContextStore careerContextStore;
 

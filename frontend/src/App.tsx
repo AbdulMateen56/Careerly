@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
+import { BrowserRouter, Link, Navigate, NavLink, useLocation, useNavigate, useParams } from 'react-router-dom'
 import './App.css'
 
 type ApiState = 'checking' | 'connected' | 'disconnected'
@@ -6,6 +7,15 @@ type RequestState = 'idle' | 'loading' | 'error'
 type EvidenceStatus = 'NOT_MENTIONED' | 'UNDER_EVIDENCED'
 type ChatHistoryMessage = { role: 'user' | 'assistant'; content: string }
 type AuthUser = { authenticated: boolean; id?: string; email?: string; displayName?: string }
+type ResumeVaultItem = {
+  id: string
+  title: string
+  originalFileName: string
+  resumeText: string
+  defaultResume: boolean
+  createdAt: string
+  updatedAt: string
+}
 type SavedAnalysis = {
   id: string
   title: string
@@ -114,9 +124,13 @@ function getSuggestedQuestions(report: MatchReport | null, chatHistory: ChatHist
   ]
 }
 
-function App() {
+function CareerlyApp() {
+  const navigate = useNavigate()
+  const location = useLocation()
   const [apiState, setApiState] = useState<ApiState>('checking')
   const [resume, setResume] = useState<File | null>(null)
+  const [resumeVault, setResumeVault] = useState<ResumeVaultItem[]>([])
+  const [selectedResumeId, setSelectedResumeId] = useState('')
   const [restoredResumeName, setRestoredResumeName] = useState('')
   const [jobDescription, setJobDescription] = useState('')
   const [consent, setConsent] = useState(false)
@@ -155,8 +169,7 @@ function App() {
   const [passwordResetToken, setPasswordResetToken] = useState('')
   const [authSuccess, setAuthSuccess] = useState('')
   const [savedAnalyses, setSavedAnalyses] = useState<SavedAnalysis[]>([])
-  const [accountPanelOpen, setAccountPanelOpen] = useState(false)
-  const [dashboardSearch, setDashboardSearch] = useState('')
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false)
   const chatEndRef = useRef<HTMLDivElement | null>(null)
   const chatInputRef = useRef<HTMLTextAreaElement | null>(null)
   const [conversationId, setConversationId] = useState(() => {
@@ -202,6 +215,18 @@ function App() {
     }
   }, [])
 
+  const refreshResumeVault = useCallback(async () => {
+    const response = await fetch(`${apiBaseUrl}/api/resumes`, { credentials: 'include' })
+    if (response.ok) {
+      const items = await response.json() as ResumeVaultItem[]
+      setResumeVault(items)
+      const defaultItem = items.find((item) => item.defaultResume)
+      setSelectedResumeId((current) => current || defaultItem?.id || '')
+    } else {
+      setResumeVault([])
+    }
+  }, [])
+
   const refreshAuth = useCallback(async () => {
     try {
       const response = await fetch(`${apiBaseUrl}/api/me`, { credentials: 'include' })
@@ -212,15 +237,18 @@ function App() {
       const user = await response.json() as AuthUser
       setAuthUser(user)
       if (user.authenticated) {
-        await refreshSavedAnalyses()
+        await Promise.all([refreshSavedAnalyses(), refreshResumeVault()])
       } else {
         setSavedAnalyses([])
+        setResumeVault([])
+        setSelectedResumeId('')
       }
     } catch {
       setAuthUser({ authenticated: false })
       setSavedAnalyses([])
+      setResumeVault([])
     }
-  }, [refreshSavedAnalyses])
+  }, [refreshSavedAnalyses, refreshResumeVault])
 
   useEffect(() => {
     void refreshAuth()
@@ -354,6 +382,7 @@ function App() {
       setAuthMode(null)
       setAuthPassword('')
       await refreshSavedAnalyses()
+      navigate('/dashboard')
     } catch (error: unknown) {
       setAuthError(error instanceof Error ? error.message : 'Authentication failed. Please try again.')
     } finally {
@@ -368,7 +397,8 @@ function App() {
     }).catch(() => undefined)
     setAuthUser({ authenticated: false })
     setSavedAnalyses([])
-    setAccountPanelOpen(false)
+    setAccountMenuOpen(false)
+    navigate('/')
   }
 
   async function handleSaveAnalysis() {
@@ -398,7 +428,7 @@ function App() {
       })
       if (!response.ok) throw new Error(await responseError(response))
       await refreshSavedAnalyses()
-      setAccountPanelOpen(true)
+      navigate('/dashboard')
     } catch (error: unknown) {
       setChatError(error instanceof Error ? error.message : 'Could not save this analysis.')
     }
@@ -444,7 +474,7 @@ function App() {
       setResume(null)
       setConsent(true)
       setContextUpdateMessage('Saved analysis restored, including resume and job context.')
-      setAccountPanelOpen(false)
+      navigate('/analyze')
       window.requestAnimationFrame(() => {
         document.querySelector('.workspace')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
       })
@@ -461,31 +491,6 @@ function App() {
     if (response.ok) {
       await refreshSavedAnalyses()
     }
-  }
-
-  function handleStartNewAnalysis() {
-    const newConversationId = generateConversationId()
-    setAccountPanelOpen(false)
-    setDashboardSearch('')
-    setResume(null)
-    setRestoredResumeName('')
-    setJobDescription('')
-    setConsent(false)
-    setReport(null)
-    setChatHistory([])
-    setQuestion('')
-    setChatError('')
-    setContextUpdateMessage('')
-    setConversationId(newConversationId)
-    try {
-      sessionStorage.setItem(CONVERSATION_ID_STORAGE_KEY, newConversationId)
-      sessionStorage.removeItem(CHAT_HISTORY_STORAGE_KEY)
-    } catch {
-      // The reset remains available in memory if browser storage is unavailable.
-    }
-    window.requestAnimationFrame(() => {
-      document.querySelector('.workspace')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    })
   }
 
   async function handleNewChat() {
@@ -542,15 +547,15 @@ function App() {
     setContextUpdateMessage('')
     setChatError('')
 
-    if (!resume) {
-      setAnalysisError('Choose a PDF or DOCX resume to continue.')
+    if (!resume && !selectedResumeId) {
+      setAnalysisError('Choose a PDF or DOCX resume or select a saved resume to continue.')
       return
     }
-    if (!isSupportedResume(resume)) {
+    if (resume && !isSupportedResume(resume)) {
       setAnalysisError('Resume must be a PDF or DOCX file.')
       return
     }
-    if (resume.size > MAX_FILE_SIZE) {
+    if (resume && resume.size > MAX_FILE_SIZE) {
       setAnalysisError('Resume must be 10 MB or smaller.')
       return
     }
@@ -568,7 +573,11 @@ function App() {
     }
 
     const formData = new FormData()
-    formData.append('resume', resume)
+    if (resume) {
+      formData.append('resume', resume)
+    } else if (selectedResumeId) {
+      formData.append('resumeId', selectedResumeId)
+    }
     formData.append('jobDescription', jobDescription.trim())
     formData.append('consentToExternalProcessing', 'true')
     formData.append('conversationId', conversationId)
@@ -667,8 +676,6 @@ function App() {
   const averageMatchScore = savedAnalyses.length === 0
     ? 0
     : Math.round(savedAnalyses.reduce((total, saved) => total + (saved.matchScore ?? saved.report?.matchScore ?? 0), 0) / savedAnalyses.length)
-  const improvementCount = savedAnalyses.reduce((total, saved) =>
-    total + (saved.report?.resumeImprovements?.length ?? 0), 0)
   const gapCounts = new Map<string, number>()
   savedAnalyses.forEach((saved) => {
     saved.report?.skillGaps?.forEach((gap) => {
@@ -680,28 +687,124 @@ function App() {
   const skillPriorities = [...gapCounts.entries()]
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .slice(0, 3)
-  const filteredSavedAnalyses = sortedSavedAnalyses.filter((saved) => {
-    const query = dashboardSearch.trim().toLowerCase()
-    if (!query) return true
-    return `${saved.title} ${saved.resumeFileName ?? ''} ${saved.jobDescription}`.toLowerCase().includes(query)
-  })
+  const protectedWorkspacePath = ['/dashboard', '/analyses', '/coach', '/settings', '/resumes'].some((path) =>
+    location.pathname === path || location.pathname.startsWith('/analyses/'))
+  if (protectedWorkspacePath && !authUser.authenticated) {
+    return <Navigate to="/" replace />
+  }
+  if (authUser.authenticated && location.pathname === '/') {
+    return <Navigate to="/dashboard" replace />
+  }
+  if (location.pathname === '/dashboard' && authUser.authenticated) {
+    return (
+      <WorkspaceShell authUser={authUser} apiState={apiState} onLogout={handleLogout}>
+        <DashboardPage
+          authUser={authUser}
+          savedAnalyses={sortedSavedAnalyses}
+          averageMatchScore={averageMatchScore}
+          skillPriorities={skillPriorities}
+          onRestore={handleRestoreSavedAnalysis}
+        />
+      </WorkspaceShell>
+    )
+  }
+  if (location.pathname === '/analyses' && authUser.authenticated) {
+    return (
+      <WorkspaceShell authUser={authUser} apiState={apiState} onLogout={handleLogout}>
+        <AnalysesPage
+          savedAnalyses={savedAnalyses}
+          onRestore={handleRestoreSavedAnalysis}
+          onDelete={handleDeleteSavedAnalysis}
+        />
+      </WorkspaceShell>
+    )
+  }
+  if (location.pathname.startsWith('/analyses/') && authUser.authenticated) {
+    return (
+      <WorkspaceShell authUser={authUser} apiState={apiState} onLogout={handleLogout}>
+        <AnalysisDetailsPage
+          onRestore={handleRestoreSavedAnalysis}
+        />
+      </WorkspaceShell>
+    )
+  }
+  if (location.pathname === '/resumes' && authUser.authenticated) {
+    return (
+      <WorkspaceShell authUser={authUser} apiState={apiState} onLogout={handleLogout}>
+        <ResumeVaultPage items={resumeVault} onChanged={() => void refreshResumeVault()} />
+      </WorkspaceShell>
+    )
+  }
+  if (location.pathname === '/settings' && authUser.authenticated) {
+    return (
+      <WorkspaceShell authUser={authUser} apiState={apiState} onLogout={handleLogout}>
+        <section className="workspace-page settings-page">
+          <p className="eyebrow">ACCOUNT</p>
+          <h1>Settings</h1>
+          <article className="workspace-card settings-card">
+            <div><span>Display name</span><strong>{authUser.displayName || 'Not set'}</strong></div>
+            <div><span>Email</span><strong>{authUser.email}</strong></div>
+          </article>
+        </section>
+      </WorkspaceShell>
+    )
+  }
+  if (location.pathname === '/coach' && authUser.authenticated) {
+    return (
+      <WorkspaceShell authUser={authUser} apiState={apiState} onLogout={handleLogout}>
+        <section className="workspace-page coach-page">
+          <p className="eyebrow">AI CAREER COACH</p>
+          <h1>Coach</h1>
+          <article className="workspace-card coach-placeholder">
+            <h2>Choose an analysis to begin</h2>
+            <p>Select a saved analysis to restore its resume, job description, and chat context.</p>
+            <Link className="dashboard-new-button" to="/analyses">Browse analyses</Link>
+          </article>
+        </section>
+      </WorkspaceShell>
+    )
+  }
 
   return (
     <main className="app-shell">
       <header className="topbar">
-        <a className="brand" href="/" aria-label="Careerly home">
+        <Link className="brand" to={authUser.authenticated ? '/dashboard' : '/'} aria-label="Careerly home">
           <span className="brand-mark" aria-hidden="true">C</span>
           <span>careerly</span>
-        </a>
+        </Link>
         <div className="topbar-actions">
+          {authUser.authenticated && (
+            <nav className="workspace-nav" aria-label="Careerly workspace">
+              <NavLink to="/dashboard">Dashboard</NavLink>
+              <NavLink to="/analyses">Analyses</NavLink>
+              <NavLink to="/resumes">Resumes</NavLink>
+              <NavLink to="/coach">AI Coach</NavLink>
+              <NavLink className="workspace-nav-new" to="/analyze">+ New Analysis</NavLink>
+            </nav>
+          )}
           <div className={`connection connection--${apiState}`} role="status">
             <span className="connection-dot" aria-hidden="true" />
             {connectionText}
           </div>
           {authUser.authenticated ? (
-            <button className="account-button" type="button" onClick={() => setAccountPanelOpen(true)}>
-              {authUser.displayName || authUser.email}
-            </button>
+            <div className="account-menu-wrap">
+              <button
+                className="account-button"
+                type="button"
+                aria-expanded={accountMenuOpen}
+                onClick={() => setAccountMenuOpen((open) => !open)}
+              >
+                {authUser.displayName || authUser.email} <span aria-hidden="true">▾</span>
+              </button>
+              {accountMenuOpen && (
+                <div className="account-menu">
+                  <Link to="/dashboard" onClick={() => setAccountMenuOpen(false)}>Dashboard</Link>
+                  <Link to="/resumes" onClick={() => setAccountMenuOpen(false)}>Resume Vault</Link>
+                  <Link to="/settings" onClick={() => setAccountMenuOpen(false)}>Settings</Link>
+                  <button type="button" onClick={() => void handleLogout()}>Sign out</button>
+                </div>
+              )}
+            </div>
           ) : (
             <button className="account-button" type="button" onClick={() => setAuthMode('login')}>
               Sign in
@@ -763,11 +866,35 @@ function App() {
                   onChange={(event) => {
                     const selectedFile = event.target.files?.[0] ?? null
                     setResume(selectedFile)
-                    if (selectedFile) setRestoredResumeName('')
+                    if (selectedFile) {
+                      setRestoredResumeName('')
+                      setSelectedResumeId('')
+                    }
                     setAnalysisError('')
                   }}
                 />
               </label>
+              {authUser.authenticated && resumeVault.length > 0 && (
+                <label className="vault-select-row">
+                  <span>Or use a saved resume</span>
+                  <select
+                    value={selectedResumeId}
+                    onChange={(event) => {
+                      setSelectedResumeId(event.target.value)
+                      if (event.target.value) setResume(null)
+                      setRestoredResumeName('')
+                      setAnalysisError('')
+                    }}
+                  >
+                    <option value="">Upload a file instead</option>
+                    {resumeVault.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.title}{item.defaultResume ? ' · Default' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
             </div>
 
             <div className="field-group">
@@ -1019,100 +1146,358 @@ function App() {
         </div>
       )}
 
-      {accountPanelOpen && authUser.authenticated && (
-        <div className="account-modal-backdrop" role="presentation" onMouseDown={() => setAccountPanelOpen(false)}>
-          <section className="account-modal account-panel dashboard-modal" role="dialog" aria-modal="true" aria-labelledby="account-title" onMouseDown={(event) => event.stopPropagation()}>
-            <button className="account-modal-close" type="button" aria-label="Close" onClick={() => setAccountPanelOpen(false)}>×</button>
-            <p className="eyebrow">YOUR CAREER WORKSPACE</p>
-            <div className="dashboard-heading">
-              <div>
-                <h2 id="account-title">Welcome back{authUser.displayName ? `, ${authUser.displayName}` : ''}.</h2>
-                <p>Keep building toward the role you want.</p>
-              </div>
-              <button className="dashboard-new-button" type="button" onClick={handleStartNewAnalysis}>Analyze a new role</button>
-            </div>
-
-            <div className="dashboard-summary" aria-label="Career dashboard summary">
-              <article><span>Saved analyses</span><strong>{savedAnalyses.length}</strong></article>
-              <article><span>Average match</span><strong>{savedAnalyses.length === 0 ? '—' : `${averageMatchScore}/100`}</strong></article>
-              <article><span>Improvements</span><strong>{improvementCount}</strong></article>
-              <article><span>Latest activity</span><strong>{sortedSavedAnalyses[0] ? new Date(sortedSavedAnalyses[0].createdAt).toLocaleDateString() : '—'}</strong></article>
-            </div>
-
-            {savedAnalyses.length > 0 && (
-              <div className="dashboard-content-grid">
-                <section className="dashboard-recent">
-                  <div className="dashboard-section-heading">
-                    <h3>Recent analyses</h3>
-                    <input
-                      className="dashboard-search"
-                      type="search"
-                      aria-label="Search saved analyses"
-                      placeholder="Search analyses"
-                      value={dashboardSearch}
-                      onChange={(event) => setDashboardSearch(event.target.value)}
-                    />
-                  </div>
-                  <div className="saved-analysis-list">
-                    {filteredSavedAnalyses.length === 0 ? (
-                      <p className="saved-empty">No saved analyses match your search.</p>
-                    ) : filteredSavedAnalyses.slice(0, 5).map((saved) => (
-                      <article className="saved-analysis-card" key={saved.id}>
-                        <button
-                          className="saved-analysis-open"
-                          type="button"
-                          onClick={() => void handleRestoreSavedAnalysis(saved)}
-                        >
-                          <strong>{saved.title}</strong>
-                          <span>{saved.matchScore ?? saved.report.matchScore}/100 · {new Date(saved.createdAt).toLocaleDateString()}</span>
-                        </button>
-                        <button className="saved-analysis-delete" type="button" onClick={() => void handleDeleteSavedAnalysis(saved.id)}>Delete</button>
-                      </article>
-                    ))}
-                  </div>
-                </section>
-
-                <aside className="dashboard-priorities">
-                  <h3>Skill priorities</h3>
-                  {skillPriorities.length === 0 ? (
-                    <p>No skill gaps identified yet.</p>
-                  ) : skillPriorities.map(([skill, count]) => (
-                    <div className="skill-priority" key={skill}>
-                      <span>{skill}</span>
-                      <strong>{count}</strong>
-                    </div>
-                  ))}
-                  {sortedSavedAnalyses[0] && (
-                    <button
-                      className="dashboard-continue-button"
-                      type="button"
-                      onClick={() => void handleRestoreSavedAnalysis(sortedSavedAnalyses[0])}
-                    >
-                      Continue latest analysis
-                    </button>
-                  )}
-                </aside>
-              </div>
-            )}
-
-            {savedAnalyses.length === 0 && (
-              <div className="dashboard-empty-state">
-                <span aria-hidden="true">✳</span>
-                <h3>Start your first career analysis</h3>
-                <p>Upload a resume and job description to see your match, skill gaps, and practical next steps.</p>
-                <button className="dashboard-new-button" type="button" onClick={handleStartNewAnalysis}>Analyze a role</button>
-              </div>
-            )}
-            <button className="logout-button" type="button" onClick={() => void handleLogout()}>Sign out</button>
-          </section>
-        </div>
-      )}
-
+      
       <footer className="page-footer">
         <span className="brand brand--footer"><span className="brand-mark" aria-hidden="true">C</span> careerly</span>
         <span>Your experience is yours. We'll help you make the most of it.</span>
       </footer>
     </main>
+  )
+}
+
+function WorkspaceShell({
+  authUser,
+  apiState,
+  onLogout,
+  children,
+}: {
+  authUser: AuthUser
+  apiState: ApiState
+  onLogout: () => void
+  children: ReactNode
+}) {
+  const [menuOpen, setMenuOpen] = useState(false)
+  const connectionText = {
+    checking: 'Checking API connection',
+    connected: 'API connected',
+    disconnected: 'API unavailable',
+  }[apiState]
+
+  return (
+    <main className="app-shell workspace-shell">
+      <header className="topbar">
+        <Link className="brand" to="/dashboard" aria-label="Careerly dashboard">
+          <span className="brand-mark" aria-hidden="true">C</span>
+          <span>careerly</span>
+        </Link>
+        <div className="topbar-actions">
+          <div className={`connection connection--${apiState}`} role="status">
+            <span className="connection-dot" aria-hidden="true" />
+            {connectionText}
+          </div>
+          <nav className="workspace-nav" aria-label="Careerly workspace">
+            <NavLink to="/dashboard">Dashboard</NavLink>
+            <NavLink to="/analyses">Analyses</NavLink>
+            <NavLink to="/resumes">Resumes</NavLink>
+            <NavLink to="/coach">AI Coach</NavLink>
+            <NavLink className="workspace-nav-new" to="/analyze">+ New Analysis</NavLink>
+          </nav>
+          <div className="account-menu-wrap">
+            <button
+              className="account-button"
+              type="button"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((open) => !open)}
+            >
+              {authUser.displayName || authUser.email} <span aria-hidden="true">▾</span>
+            </button>
+            {menuOpen && (
+              <div className="account-menu">
+                <Link to="/dashboard" onClick={() => setMenuOpen(false)}>Dashboard</Link>
+                <Link to="/resumes" onClick={() => setMenuOpen(false)}>Resume Vault</Link>
+                <Link to="/settings" onClick={() => setMenuOpen(false)}>Settings</Link>
+                <button type="button" onClick={onLogout}>Sign out</button>
+              </div>
+            )}
+          </div>
+        </div>
+      </header>
+      {children}
+    </main>
+  )
+}
+
+function ResumeVaultPage({ items, onChanged }: { items: ResumeVaultItem[]; onChanged: () => void }) {
+  const [title, setTitle] = useState('')
+  const [file, setFile] = useState<File | null>(null)
+  const [state, setState] = useState<RequestState>('idle')
+  const [error, setError] = useState('')
+
+  async function upload(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setError('')
+    if (!file) {
+      setError('Choose a PDF or DOCX resume.')
+      return
+    }
+    if (!isSupportedResume(file) || file.size > MAX_FILE_SIZE) {
+      setError('Resume must be PDF or DOCX and 10 MB or smaller.')
+      return
+    }
+    const formData = new FormData()
+    formData.append('title', title.trim() || file.name.replace(/\.(pdf|docx)$/i, ''))
+    formData.append('resume', file)
+    setState('loading')
+    try {
+      const response = await fetch(`${apiBaseUrl}/api/resumes`, {
+        method: 'POST', credentials: 'include', body: formData,
+      })
+      if (!response.ok) throw new Error(await responseError(response))
+      setTitle('')
+      setFile(null)
+      onChanged()
+      setState('idle')
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not save resume.')
+      setState('error')
+    }
+  }
+
+  async function setDefault(id: string) {
+    const response = await fetch(`${apiBaseUrl}/api/resumes/${encodeURIComponent(id)}/default`, {
+      method: 'POST', credentials: 'include',
+    })
+    if (response.ok) onChanged()
+  }
+
+  async function remove(id: string) {
+    if (!window.confirm('Permanently delete this saved resume text?')) return
+    const response = await fetch(`${apiBaseUrl}/api/resumes/${encodeURIComponent(id)}`, {
+      method: 'DELETE', credentials: 'include',
+    })
+    if (response.ok) onChanged()
+  }
+
+  return (
+    <section className="workspace-page resume-vault-page">
+      <p className="eyebrow">RESUME VAULT</p>
+      <h1>Your resumes</h1>
+      <p className="workspace-intro">Store reusable resume versions and select one when analyzing a new role.</p>
+      <form className="workspace-card resume-vault-upload" onSubmit={upload}>
+        <div>
+          <label htmlFor="resume-vault-title">Version name</label>
+          <input id="resume-vault-title" value={title} onChange={(event) => setTitle(event.target.value)} maxLength={160} placeholder="Product Engineer — 2026" />
+        </div>
+        <div>
+          <label htmlFor="resume-vault-file">Resume file</label>
+          <input id="resume-vault-file" type="file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
+        </div>
+        <button className="dashboard-new-button" type="submit" disabled={state === 'loading'}>{state === 'loading' ? 'Saving…' : 'Save resume'}</button>
+        {error && <p className="form-error">{error}</p>}
+      </form>
+      <div className="resume-vault-grid">
+        {items.map((item) => (
+          <article className="workspace-card resume-vault-card" key={item.id}>
+            <div className="resume-vault-card-heading">
+              <h2>{item.title}</h2>
+              {item.defaultResume && <span className="resume-default-badge">Default</span>}
+            </div>
+            <p>{item.originalFileName}</p>
+            <p className="resume-vault-preview">{item.resumeText.slice(0, 180)}{item.resumeText.length > 180 ? '…' : ''}</p>
+            <div className="resume-vault-actions">
+              {!item.defaultResume && <button type="button" onClick={() => void setDefault(item.id)}>Make default</button>}
+              <button className="resume-vault-delete" type="button" onClick={() => void remove(item.id)}>Delete</button>
+            </div>
+          </article>
+        ))}
+        {items.length === 0 && <article className="workspace-card resume-vault-empty"><h2>No saved resumes yet</h2><p>Add one above to reuse it in future analyses.</p></article>}
+      </div>
+    </section>
+  )
+}
+
+function DashboardPage({
+  authUser,
+  savedAnalyses,
+  averageMatchScore,
+  skillPriorities,
+  onRestore,
+}: {
+  authUser: AuthUser
+  savedAnalyses: SavedAnalysis[]
+  averageMatchScore: number
+  skillPriorities: Array<[string, number]>
+  onRestore: (saved: SavedAnalysis) => Promise<void>
+}) {
+  const navigate = useNavigate()
+  const improvementCount = savedAnalyses.reduce((total, saved) =>
+    total + (saved.report?.resumeImprovements?.length ?? 0), 0)
+  const gapCount = new Set(skillPriorities.map(([skill]) => skill)).size
+
+  return (
+    <section className="workspace-page dashboard-page">
+      <div className="dashboard-welcome">
+        <div>
+          <p className="eyebrow">YOUR CAREER WORKSPACE</p>
+          <h1>Welcome back{authUser.displayName ? `, ${authUser.displayName}` : ''}.</h1>
+          <p>You're making strong progress.</p>
+        </div>
+        <button className="dashboard-new-button" type="button" onClick={() => navigate('/analyze')}>
+          Analyze new opportunity
+        </button>
+      </div>
+
+      <div className="dashboard-summary" aria-label="Career dashboard summary">
+        <article><span>Average match score</span><strong>{savedAnalyses.length === 0 ? '—' : `${averageMatchScore}%`}</strong></article>
+        <article><span>Analyses saved</span><strong>{savedAnalyses.length}</strong></article>
+        <article><span>Improvements found</span><strong>{improvementCount}</strong></article>
+      </div>
+
+      <div className="dashboard-content-grid">
+        <section className="dashboard-recent">
+          <div className="dashboard-section-heading">
+            <h2>Recent analyses</h2>
+            <Link className="dashboard-view-all" to="/analyses">View all</Link>
+          </div>
+          {savedAnalyses.length === 0 ? (
+            <div className="dashboard-empty-state">
+              <h3>Start your first career analysis</h3>
+              <p>Upload a resume and job description to see your match, skill gaps, and practical next steps.</p>
+              <button className="dashboard-new-button" type="button" onClick={() => navigate('/analyze')}>Analyze a role</button>
+            </div>
+          ) : savedAnalyses.slice(0, 5).map((saved) => {
+            const skillGapCount = saved.report.skillGaps.filter((gap) => gap.evidenceStatus === 'NOT_MENTIONED').length
+            return (
+              <article className="saved-analysis-card dashboard-analysis-card" key={saved.id}>
+                <button className="saved-analysis-open" type="button" onClick={() => void onRestore(saved)}>
+                  <strong>{saved.title}</strong>
+                  <span>{saved.matchScore}/100 · {skillGapCount} skill gaps · {new Date(saved.createdAt).toLocaleDateString()}</span>
+                </button>
+                <Link className="saved-analysis-delete" to={`/analyses/${saved.id}`}>View details</Link>
+              </article>
+            )
+          })}
+        </section>
+
+        <aside className="dashboard-priorities">
+          <h2>Top skill gaps</h2>
+          {gapCount === 0 ? <p>No recurring gaps identified yet.</p> : skillPriorities.map(([skill, count]) => (
+            <div className="skill-priority" key={skill}>
+              <span>{skill}</span>
+              <strong>{count}</strong>
+            </div>
+          ))}
+          {savedAnalyses[0] && (
+            <button className="dashboard-continue-button" type="button" onClick={() => void onRestore(savedAnalyses[0])}>
+              Continue latest analysis
+            </button>
+          )}
+        </aside>
+      </div>
+    </section>
+  )
+}
+
+function AnalysesPage({
+  savedAnalyses,
+  onRestore,
+  onDelete,
+}: {
+  savedAnalyses: SavedAnalysis[]
+  onRestore: (saved: SavedAnalysis) => Promise<void>
+  onDelete: (id: string) => Promise<void>
+}) {
+  const [search, setSearch] = useState('')
+  const [sort, setSort] = useState<'newest' | 'score' | 'gaps'>('newest')
+  const query = search.trim().toLowerCase()
+  const filtered = savedAnalyses
+    .filter((saved) => !query || `${saved.title} ${saved.resumeFileName ?? ''} ${saved.jobDescription}`.toLowerCase().includes(query))
+    .sort((a, b) => {
+      if (sort === 'score') return b.matchScore - a.matchScore
+      if (sort === 'gaps') return b.report.skillGaps.length - a.report.skillGaps.length
+      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    })
+
+  return (
+    <section className="workspace-page analyses-page">
+      <p className="eyebrow">SAVED WORK</p>
+      <h1>Analyses</h1>
+      <div className="analyses-toolbar">
+        <input type="search" aria-label="Search analyses" placeholder="Search analyses" value={search} onChange={(event) => setSearch(event.target.value)} />
+        <label>
+          Sort by
+          <select value={sort} onChange={(event) => setSort(event.target.value as 'newest' | 'score' | 'gaps')}>
+            <option value="newest">Newest</option>
+            <option value="score">Highest match</option>
+            <option value="gaps">Most skill gaps</option>
+          </select>
+        </label>
+      </div>
+      <div className="saved-analysis-list analyses-list">
+        {filtered.length === 0 ? <p className="saved-empty">No analyses found.</p> : filtered.map((saved) => (
+          <article className="saved-analysis-card" key={saved.id}>
+            <button className="saved-analysis-open" type="button" onClick={() => void onRestore(saved)}>
+              <strong>{saved.title}</strong>
+              <span>{saved.matchScore}/100 · {saved.report.skillGaps.length} skill gaps · {new Date(saved.createdAt).toLocaleDateString()}</span>
+            </button>
+            <Link className="analysis-details-link" to={`/analyses/${saved.id}`}>Details</Link>
+            <button className="saved-analysis-delete" type="button" onClick={() => void onDelete(saved.id)}>Delete</button>
+          </article>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+function AnalysisDetailsPage({ onRestore }: { onRestore: (saved: SavedAnalysis) => Promise<void> }) {
+  const { id } = useParams()
+  const navigate = useNavigate()
+  const [saved, setSaved] = useState<SavedAnalysis | null>(null)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (!id) return
+    let active = true
+    fetch(`${apiBaseUrl}/api/analyses/${encodeURIComponent(id)}`, { credentials: 'include' })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(await responseError(response))
+        return await response.json() as SavedAnalysis
+      })
+      .then((analysis) => {
+        if (active) setSaved(analysis)
+      })
+      .catch((detail: unknown) => {
+        if (active) setError(detail instanceof Error ? detail.message : 'Could not load this analysis.')
+      })
+    return () => { active = false }
+  }, [id])
+
+  if (error) return <section className="workspace-page"><p className="form-error" role="alert">{error}</p></section>
+  if (!saved) return <section className="workspace-page"><p>Loading analysis…</p></section>
+
+  return (
+    <section className="workspace-page analysis-details-page">
+      <button className="analysis-back-link" type="button" onClick={() => navigate('/analyses')}>← All analyses</button>
+      <p className="eyebrow">SAVED ANALYSIS · {new Date(saved.createdAt).toLocaleDateString()}</p>
+      <div className="analysis-details-heading">
+        <h1>{saved.title}</h1>
+        <button className="dashboard-new-button" type="button" onClick={() => void onRestore(saved)}>Continue in workspace</button>
+      </div>
+      <div className="analysis-details-summary">
+        <div className="score-ring score-ring--result" role="img" aria-label={`Match score: ${saved.report.matchScore} percent`} style={{ '--score': `${saved.report.matchScore}%` } as CSSProperties}>
+          <span>{saved.report.matchScore}<small>%</small></span>
+        </div>
+        <div><h2>{saved.report.summary}</h2><p>{saved.report.scoreExplanation}</p></div>
+      </div>
+      <div className="analysis-details-grid">
+        <section className="workspace-card">
+          <h2>Skill gaps</h2>
+          {saved.report.skillGaps.map((gap) => <article key={gap.skill}><strong>{gap.skill}</strong><p>{gap.recommendation}</p></article>)}
+        </section>
+        <section className="workspace-card">
+          <h2>Resume improvements</h2>
+          <ul>{saved.report.resumeImprovements.map((item, index) => <li key={`${index}-${item}`}>{item}</li>)}</ul>
+        </section>
+        <section className="workspace-card">
+          <h2>Skills you can demonstrate</h2>
+          {saved.report.matchedSkills.map((item) => <article key={item.skill}><strong>{item.skill}</strong><p>{item.evidence}</p></article>)}
+        </section>
+        <section className="workspace-card">
+          <h2>Career insights</h2>
+          <ul>{saved.report.careerInsights.map((item, index) => <li key={`${index}-${item}`}>{item}</li>)}</ul>
+        </section>
+      </div>
+    </section>
   )
 }
 
@@ -1293,4 +1678,10 @@ function ResultList<T>({
   )
 }
 
-export default App
+export default function App() {
+  return (
+    <BrowserRouter>
+      <CareerlyApp />
+    </BrowserRouter>
+  )
+}

@@ -91,6 +91,6 @@ class ResumeAnalysisApiTest {
                         .param("consentToExternalProcessing", "true"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
-                .andExpect(jsonPath("$.message").value("Required upload field is missing: resume."));
+                .andExpect(jsonPath("$.message").value("Choose a PDF or DOCX resume or a saved resume."));
     }
 }
