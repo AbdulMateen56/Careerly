@@ -34,6 +34,8 @@ The chat history currently:
 - Is preserved when the resume or job description is reanalyzed.
 - Is limited by the frontend's own validation and rendering state.
 - Is sent to the backend by the browser rather than retrieved from a database.
+- Triggers a browser leave confirmation after chat activity begins, so refreshing or closing the page warns that history may be lost.
+- Clears `careerly.chatHistory` and `careerly.conversationId` after a confirmed page unload; the next page load creates a new conversation session.
 
 ### Backend career context
 

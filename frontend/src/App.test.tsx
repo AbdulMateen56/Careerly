@@ -187,6 +187,32 @@ describe('Careerly', () => {
     expect(screen.getByLabelText(/what would you like help with/i)).toHaveValue('What skills should I learn next?')
   })
 
+  it('confirms history loss and clears the session after a confirmed reload', async () => {
+    const user = userEvent.setup()
+    fetchMock.mockImplementation(async (input) => {
+      if (String(input).endsWith('/api/health')) {
+        return jsonResponse({ status: 'UP' })
+      }
+      if (String(input).endsWith('/api/ai/chat')) {
+        return jsonResponse({ answer: 'Practice explaining Java architecture.' })
+      }
+      return jsonResponse({ code: 'UNEXPECTED_REQUEST', message: 'Unexpected request.' }, 500)
+    })
+    render(<App />)
+
+    await user.type(screen.getByLabelText(/what would you like help with/i), 'How should I prepare?')
+    await user.click(screen.getByRole('button', { name: /send message/i }))
+    await screen.findByText('Practice explaining Java architecture.')
+
+    const unloadEvent = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(unloadEvent)
+    expect(unloadEvent.defaultPrevented).toBe(true)
+
+    window.dispatchEvent(new Event('pagehide'))
+    expect(sessionStorage.getItem('careerly.chatHistory')).toBeNull()
+    expect(sessionStorage.getItem('careerly.conversationId')).toBeNull()
+  })
+
   it('displays a chat error and enforces question validation', async () => {
     const user = userEvent.setup()
     render(<App />)

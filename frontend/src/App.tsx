@@ -169,6 +169,32 @@ function App() {
   }, [chatHistory])
 
   useEffect(() => {
+    if (chatHistory.length === 0) {
+      return
+    }
+
+    const confirmHistoryLoss = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    const clearHistoryAfterConfirmedUnload = () => {
+      try {
+        sessionStorage.removeItem(CHAT_HISTORY_STORAGE_KEY)
+        sessionStorage.removeItem(CONVERSATION_ID_STORAGE_KEY)
+      } catch {
+        // The browser session is still cleared by the reload when storage is unavailable.
+      }
+    }
+
+    window.addEventListener('beforeunload', confirmHistoryLoss)
+    window.addEventListener('pagehide', clearHistoryAfterConfirmedUnload)
+    return () => {
+      window.removeEventListener('beforeunload', confirmHistoryLoss)
+      window.removeEventListener('pagehide', clearHistoryAfterConfirmedUnload)
+    }
+  }, [chatHistory.length])
+
+  useEffect(() => {
     if (typeof chatEndRef.current?.scrollIntoView === 'function') {
       chatEndRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
     }
