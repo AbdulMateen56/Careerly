@@ -254,6 +254,57 @@ describe('Careerly', () => {
     expect(sessionStorage.getItem('careerly.conversationId')).toBe(rotationBody.newConversationId)
   })
 
+  it('shows a clear message for an incorrect password', async () => {
+    const user = userEvent.setup()
+    fetchMock.mockImplementation(async (input) => {
+      if (String(input).endsWith('/api/health')) {
+        return jsonResponse({ status: 'UP' })
+      }
+      if (String(input).endsWith('/api/me')) {
+        return jsonResponse({ authenticated: false })
+      }
+      if (String(input).endsWith('/api/auth/login')) {
+        return jsonResponse({ detail: 'Email or password is incorrect.' }, 401)
+      }
+      return jsonResponse({ message: 'Unexpected request.' }, 500)
+    })
+    render(<App />)
+
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+    await user.type(screen.getByRole('textbox', { name: 'Email address' }), 'person@example.com')
+    await user.type(screen.getByLabelText('Password'), 'wrong-password')
+    const signInButtons = screen.getAllByRole('button', { name: 'Sign in' })
+    await user.click(signInButtons[signInButtons.length - 1])
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Email or password is incorrect.')
+  })
+
+  it('offers password reset from the sign-in dialog', async () => {
+    const user = userEvent.setup()
+    fetchMock.mockImplementation(async (input) => {
+      if (String(input).endsWith('/api/health')) {
+        return jsonResponse({ status: 'UP' })
+      }
+      if (String(input).endsWith('/api/me')) {
+        return jsonResponse({ authenticated: false })
+      }
+      if (String(input).endsWith('/api/auth/password/forgot')) {
+        return jsonResponse({ message: 'If an account exists for this email, a password reset link has been sent.' })
+      }
+      return jsonResponse({ code: 'UNEXPECTED_REQUEST', message: 'Unexpected request.' }, 500)
+    })
+    render(<App />)
+
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+    await user.click(screen.getByRole('button', { name: 'Forgot your password?' }))
+    await user.type(screen.getByRole('textbox', { name: 'Email address' }), 'person@example.com')
+    await user.click(screen.getByRole('button', { name: 'Send reset link' }))
+
+    expect(await screen.findByText(
+      'If an account exists for this email, a password reset link has been sent.',
+    )).toBeInTheDocument()
+  })
+
   it('cancels a new chat without clearing history', async () => {
     const user = userEvent.setup()
     fetchMock.mockImplementation(async (input) => {

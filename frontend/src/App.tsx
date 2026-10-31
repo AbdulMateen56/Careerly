@@ -1,10 +1,19 @@
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
 import './App.css'
 
 type ApiState = 'checking' | 'connected' | 'disconnected'
 type RequestState = 'idle' | 'loading' | 'error'
 type EvidenceStatus = 'NOT_MENTIONED' | 'UNDER_EVIDENCED'
 type ChatHistoryMessage = { role: 'user' | 'assistant'; content: string }
+type AuthUser = { authenticated: boolean; id?: string; email?: string; displayName?: string }
+type SavedAnalysis = {
+  id: string
+  title: string
+  jobDescription: string
+  matchScore: number
+  createdAt: string
+  report: MatchReport
+}
 
 const CHAT_HISTORY_STORAGE_KEY = 'careerly.chatHistory'
 const CONVERSATION_ID_STORAGE_KEY = 'careerly.conversationId'
@@ -26,6 +35,8 @@ type MatchReport = {
 type ApiError = {
   code?: string
   message?: string
+  detail?: string
+  error?: string
 }
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024
@@ -37,7 +48,10 @@ const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8080'
 
 async function responseError(response: Response) {
   const error = await response.json().catch(() => null) as ApiError | null
-  return error?.message ?? `The request failed (${response.status}). Please try again.`
+  if (response.status === 401) {
+    return error?.detail ?? error?.message ?? 'Email or password is incorrect.'
+  }
+  return error?.detail ?? error?.message ?? `The request failed (${response.status}). Please try again.`
 }
 
 function isSupportedResume(file: File) {
@@ -124,6 +138,18 @@ function App() {
     }
   })
   const [contextUpdateMessage, setContextUpdateMessage] = useState('')
+  const [authUser, setAuthUser] = useState<AuthUser>({ authenticated: false })
+  const [authMode, setAuthMode] = useState<'login' | 'signup' | null>(null)
+  const [authEmail, setAuthEmail] = useState('')
+  const [authDisplayName, setAuthDisplayName] = useState('')
+  const [authPassword, setAuthPassword] = useState('')
+  const [authError, setAuthError] = useState('')
+  const [authLoading, setAuthLoading] = useState(false)
+  const [authForgotMode, setAuthForgotMode] = useState(false)
+  const [passwordResetToken, setPasswordResetToken] = useState('')
+  const [authSuccess, setAuthSuccess] = useState('')
+  const [savedAnalyses, setSavedAnalyses] = useState<SavedAnalysis[]>([])
+  const [accountPanelOpen, setAccountPanelOpen] = useState(false)
   const chatEndRef = useRef<HTMLDivElement | null>(null)
   const chatInputRef = useRef<HTMLTextAreaElement | null>(null)
   const [conversationId, setConversationId] = useState(() => {
@@ -142,7 +168,7 @@ function App() {
   useEffect(() => {
     const controller = new AbortController()
 
-    fetch(`${apiBaseUrl}/api/health`, { signal: controller.signal })
+    fetch(`${apiBaseUrl}/api/health`, { signal: controller.signal, credentials: 'include' })
       .then((response) => {
         if (!response.ok) {
           throw new Error(`Health check returned ${response.status}`)
@@ -160,6 +186,45 @@ function App() {
       })
 
     return () => controller.abort()
+  }, [])
+
+  const refreshSavedAnalyses = useCallback(async () => {
+    const response = await fetch(`${apiBaseUrl}/api/analyses`, { credentials: 'include' })
+    if (response.ok) {
+      setSavedAnalyses(await response.json() as SavedAnalysis[])
+    }
+  }, [])
+
+  const refreshAuth = useCallback(async () => {
+    try {
+      const response = await fetch(`${apiBaseUrl}/api/me`, { credentials: 'include' })
+      if (!response.ok) {
+        setAuthUser({ authenticated: false })
+        return
+      }
+      const user = await response.json() as AuthUser
+      setAuthUser(user)
+      if (user.authenticated) {
+        await refreshSavedAnalyses()
+      } else {
+        setSavedAnalyses([])
+      }
+    } catch {
+      setAuthUser({ authenticated: false })
+      setSavedAnalyses([])
+    }
+  }, [refreshSavedAnalyses])
+
+  useEffect(() => {
+    void refreshAuth()
+  }, [refreshAuth])
+
+  useEffect(() => {
+    const token = new URLSearchParams(window.location.search).get('resetToken')?.trim()
+    if (token) {
+      setPasswordResetToken(token)
+      setAuthMode('login')
+    }
   }, [])
 
   useEffect(() => {
@@ -208,6 +273,131 @@ function App() {
     }
   }, [chatHistory, chatState])
 
+  async function handleForgotPassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setAuthError('')
+    setAuthSuccess('')
+    setAuthLoading(true)
+    try {
+      const response = await fetch(`${apiBaseUrl}/api/auth/password/forgot`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: authEmail }),
+      })
+      if (!response.ok) throw new Error(await responseError(response))
+      const result = await response.json() as { message: string }
+      setAuthSuccess(result.message)
+    } catch (error: unknown) {
+      setAuthError(error instanceof Error ? error.message : 'Could not request a reset link.')
+    } finally {
+      setAuthLoading(false)
+    }
+  }
+
+  async function handlePasswordReset(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setAuthError('')
+    setAuthSuccess('')
+    setAuthLoading(true)
+    try {
+      const response = await fetch(`${apiBaseUrl}/api/auth/password/reset`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: passwordResetToken, password: authPassword }),
+      })
+      if (!response.ok) throw new Error(await responseError(response))
+      const result = await response.json() as { message: string }
+      setAuthSuccess(result.message)
+      setPasswordResetToken('')
+      setAuthPassword('')
+      const url = new URL(window.location.href)
+      url.searchParams.delete('resetToken')
+      window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`)
+    } catch (error: unknown) {
+      setAuthError(error instanceof Error ? error.message : 'Could not reset the password.')
+    } finally {
+      setAuthLoading(false)
+    }
+  }
+
+  async function handleAuthSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setAuthError('')
+    setAuthLoading(true)
+    try {
+      const endpoint = authMode === 'signup' ? '/api/auth/signup' : '/api/auth/login'
+      const body = authMode === 'signup'
+        ? { email: authEmail, displayName: authDisplayName, password: authPassword }
+        : { email: authEmail, password: authPassword }
+      const response = await fetch(`${apiBaseUrl}${endpoint}`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      if (!response.ok) {
+        throw new Error(await responseError(response))
+      }
+      const user = await response.json() as AuthUser
+      setAuthUser(user)
+      setAuthMode(null)
+      setAuthPassword('')
+      await refreshSavedAnalyses()
+    } catch (error: unknown) {
+      setAuthError(error instanceof Error ? error.message : 'Authentication failed. Please try again.')
+    } finally {
+      setAuthLoading(false)
+    }
+  }
+
+  async function handleLogout() {
+    await fetch(`${apiBaseUrl}/api/auth/logout`, {
+      method: 'POST',
+      credentials: 'include',
+    }).catch(() => undefined)
+    setAuthUser({ authenticated: false })
+    setSavedAnalyses([])
+    setAccountPanelOpen(false)
+  }
+
+  async function handleSaveAnalysis() {
+    if (!authUser.authenticated) {
+      setAuthMode('login')
+      return
+    }
+    if (!report) return
+
+    const defaultTitle = jobDescription.trim().split(/\s+/).slice(0, 6).join(' ')
+    const title = window.prompt('Name this saved analysis', defaultTitle || 'Resume match analysis')?.trim()
+    if (!title) return
+
+    try {
+      const response = await fetch(`${apiBaseUrl}/api/analyses`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, jobDescription: jobDescription.trim(), report }),
+      })
+      if (!response.ok) throw new Error(await responseError(response))
+      await refreshSavedAnalyses()
+      setAccountPanelOpen(true)
+    } catch (error: unknown) {
+      setChatError(error instanceof Error ? error.message : 'Could not save this analysis.')
+    }
+  }
+
+  async function handleDeleteSavedAnalysis(id: string) {
+    const response = await fetch(`${apiBaseUrl}/api/analyses/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      credentials: 'include',
+    })
+    if (response.ok) {
+      await refreshSavedAnalyses()
+    }
+  }
+
   async function handleNewChat() {
     if (chatState === 'loading') {
       return
@@ -221,6 +411,7 @@ function App() {
     try {
       const response = await fetch(`${apiBaseUrl}/api/ai/chat/context/rotate`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           oldConversationId: conversationId,
@@ -296,6 +487,7 @@ function App() {
     try {
       const response = await fetch(`${apiBaseUrl}/api/analyze`, {
         method: 'POST',
+        credentials: 'include',
         body: formData,
       })
       if (!response.ok) {
@@ -343,6 +535,7 @@ function App() {
     try {
       const response = await fetch(`${apiBaseUrl}/api/ai/chat`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           question: trimmedQuestion,
@@ -385,9 +578,20 @@ function App() {
           <span className="brand-mark" aria-hidden="true">C</span>
           <span>careerly</span>
         </a>
-        <div className={`connection connection--${apiState}`} role="status">
-          <span className="connection-dot" aria-hidden="true" />
-          {connectionText}
+        <div className="topbar-actions">
+          <div className={`connection connection--${apiState}`} role="status">
+            <span className="connection-dot" aria-hidden="true" />
+            {connectionText}
+          </div>
+          {authUser.authenticated ? (
+            <button className="account-button" type="button" onClick={() => setAccountPanelOpen(true)}>
+              {authUser.displayName || authUser.email}
+            </button>
+          ) : (
+            <button className="account-button" type="button" onClick={() => setAuthMode('login')}>
+              Sign in
+            </button>
+          )}
         </div>
       </header>
 
@@ -492,7 +696,7 @@ function App() {
         </form>
       </section>
 
-      {report && <MatchResults report={report} />}
+      {report && <MatchResults report={report} onSave={handleSaveAnalysis} />}
 
       <section className="chat-section" aria-labelledby="chat-title">
         <div className="section-heading">
@@ -599,6 +803,127 @@ function App() {
         </div>
       </section>
 
+      {authMode && (
+        <div className="account-modal-backdrop" role="presentation" onMouseDown={() => {
+          setAuthMode(null)
+          setAuthForgotMode(false)
+          setPasswordResetToken('')
+          setAuthError('')
+          setAuthSuccess('')
+        }}>
+          <section className="account-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title" onMouseDown={(event) => event.stopPropagation()}>
+            <button className="account-modal-close" type="button" aria-label="Close" onClick={() => {
+              setAuthMode(null)
+              setAuthForgotMode(false)
+              setPasswordResetToken('')
+              setAuthError('')
+              setAuthSuccess('')
+            }}>×</button>
+            <p className="eyebrow">
+              {passwordResetToken ? 'RESET YOUR PASSWORD' : authForgotMode ? 'PASSWORD RECOVERY' : authMode === 'signup' ? 'CREATE YOUR CAREERLY ACCOUNT' : 'WELCOME BACK'}
+            </p>
+            <h2 id="auth-title">
+              {passwordResetToken ? 'Choose a new password.' : authForgotMode ? 'Reset your password.' : authMode === 'signup' ? 'Create an account.' : 'Sign in.'}
+            </h2>
+
+            {passwordResetToken ? (
+              <form onSubmit={handlePasswordReset} noValidate>
+                <label>
+                  New password
+                  <input type="password" value={authPassword} minLength={8} maxLength={128} onChange={(event) => setAuthPassword(event.target.value)} autoComplete="new-password" />
+                </label>
+                {authError && <p className="form-error" role="alert">{authError}</p>}
+                {authSuccess && <p className="auth-success">{authSuccess}</p>}
+                <button className="primary-button" type="submit" disabled={authLoading}>
+                  {authLoading ? 'Please wait…' : 'Reset password'}
+                </button>
+              </form>
+            ) : authForgotMode ? (
+              <form onSubmit={handleForgotPassword} noValidate>
+                <label>
+                  Email address
+                  <input type="email" value={authEmail} maxLength={320} onChange={(event) => setAuthEmail(event.target.value)} autoComplete="email" />
+                </label>
+                {authError && <p className="form-error" role="alert">{authError}</p>}
+                {authSuccess && <p className="auth-success">{authSuccess}</p>}
+                <button className="primary-button" type="submit" disabled={authLoading}>
+                  {authLoading ? 'Please wait…' : 'Send reset link'}
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={handleAuthSubmit} noValidate>
+                {authMode === 'signup' && (
+                  <label>
+                    Display name
+                    <input type="text" value={authDisplayName} minLength={2} maxLength={100} onChange={(event) => setAuthDisplayName(event.target.value)} autoComplete="name" />
+                  </label>
+                )}
+                <label>
+                  Email address
+                  <input type="email" value={authEmail} maxLength={320} onChange={(event) => setAuthEmail(event.target.value)} autoComplete="email" />
+                </label>
+                <label>
+                  Password
+                  <input type="password" value={authPassword} minLength={8} maxLength={128} onChange={(event) => setAuthPassword(event.target.value)} autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'} />
+                </label>
+                {authError && <p className="form-error" role="alert">{authError}</p>}
+                <button className="primary-button" type="submit" disabled={authLoading}>
+                  {authLoading ? 'Please wait…' : authMode === 'signup' ? 'Create account' : 'Sign in'}
+                </button>
+              </form>
+            )}
+
+            {!passwordResetToken && !authForgotMode && authMode === 'login' && (
+              <button className="auth-mode-button" type="button" onClick={() => {
+                setAuthError('')
+                setAuthSuccess('')
+                setAuthForgotMode(true)
+              }}>Forgot your password?</button>
+            )}
+            {!passwordResetToken && authForgotMode && (
+              <button className="auth-mode-button" type="button" onClick={() => {
+                setAuthError('')
+                setAuthSuccess('')
+                setAuthForgotMode(false)
+              }}>Back to sign in</button>
+            )}
+            {!passwordResetToken && !authForgotMode && (
+              <button className="auth-mode-button" type="button" onClick={() => {
+                setAuthError('')
+                setAuthSuccess('')
+                setAuthMode(authMode === 'signup' ? 'login' : 'signup')
+              }}>
+                {authMode === 'signup' ? 'Already have an account? Sign in' : 'New to Careerly? Create an account'}
+              </button>
+            )}
+          </section>
+        </div>
+      )}
+
+      {accountPanelOpen && authUser.authenticated && (
+        <div className="account-modal-backdrop" role="presentation" onMouseDown={() => setAccountPanelOpen(false)}>
+          <section className="account-modal account-panel" role="dialog" aria-modal="true" aria-labelledby="account-title" onMouseDown={(event) => event.stopPropagation()}>
+            <button className="account-modal-close" type="button" aria-label="Close" onClick={() => setAccountPanelOpen(false)}>×</button>
+            <p className="eyebrow">YOUR CAREER WORKSPACE</p>
+            <h2 id="account-title">Saved analyses.</h2>
+            <div className="saved-analysis-list">
+              {savedAnalyses.length === 0 ? (
+                <p className="saved-empty">No saved analyses yet. Save a result to find it here later.</p>
+              ) : savedAnalyses.map((saved) => (
+                <article className="saved-analysis-card" key={saved.id}>
+                  <div>
+                    <strong>{saved.title}</strong>
+                    <span>{saved.matchScore}/100 · {new Date(saved.createdAt).toLocaleDateString()}</span>
+                  </div>
+                  <button type="button" onClick={() => void handleDeleteSavedAnalysis(saved.id)}>Delete</button>
+                </article>
+              ))}
+            </div>
+            <button className="logout-button" type="button" onClick={() => void handleLogout()}>Sign out</button>
+          </section>
+        </div>
+      )}
+
       <footer className="page-footer">
         <span className="brand brand--footer"><span className="brand-mark" aria-hidden="true">C</span> careerly</span>
         <span>Your experience is yours. We'll help you make the most of it.</span>
@@ -692,7 +1017,7 @@ function ChatMessageContent({ content }: { content: string }) {
   return <div className="chat-formatted-content">{elements}</div>
 }
 
-function MatchResults({ report }: { report: MatchReport }) {
+function MatchResults({ report, onSave }: { report: MatchReport; onSave: () => void }) {
   const matchLabel = report.matchScore >= 75
     ? 'Strong alignment'
     : report.matchScore >= 50
@@ -706,7 +1031,10 @@ function MatchResults({ report }: { report: MatchReport }) {
           <p className="eyebrow">YOUR MATCH SNAPSHOT</p>
           <h2 id="results-title">A clearer picture.</h2>
         </div>
-        <span className="result-label">{matchLabel}</span>
+        <div className="results-heading-actions">
+          <button className="save-analysis-button" type="button" onClick={onSave}>Save analysis</button>
+          <span className="result-label">{matchLabel}</span>
+        </div>
       </div>
 
       <div className="results-summary">
