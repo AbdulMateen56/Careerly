@@ -156,6 +156,7 @@ function App() {
   const [authSuccess, setAuthSuccess] = useState('')
   const [savedAnalyses, setSavedAnalyses] = useState<SavedAnalysis[]>([])
   const [accountPanelOpen, setAccountPanelOpen] = useState(false)
+  const [dashboardSearch, setDashboardSearch] = useState('')
   const chatEndRef = useRef<HTMLDivElement | null>(null)
   const chatInputRef = useRef<HTMLTextAreaElement | null>(null)
   const [conversationId, setConversationId] = useState(() => {
@@ -462,6 +463,31 @@ function App() {
     }
   }
 
+  function handleStartNewAnalysis() {
+    const newConversationId = generateConversationId()
+    setAccountPanelOpen(false)
+    setDashboardSearch('')
+    setResume(null)
+    setRestoredResumeName('')
+    setJobDescription('')
+    setConsent(false)
+    setReport(null)
+    setChatHistory([])
+    setQuestion('')
+    setChatError('')
+    setContextUpdateMessage('')
+    setConversationId(newConversationId)
+    try {
+      sessionStorage.setItem(CONVERSATION_ID_STORAGE_KEY, newConversationId)
+      sessionStorage.removeItem(CHAT_HISTORY_STORAGE_KEY)
+    } catch {
+      // The reset remains available in memory if browser storage is unavailable.
+    }
+    window.requestAnimationFrame(() => {
+      document.querySelector('.workspace')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    })
+  }
+
   async function handleNewChat() {
     if (chatState === 'loading') {
       return
@@ -636,6 +662,29 @@ function App() {
     disconnected: 'API unavailable',
   }[apiState]
   const suggestedQuestions = getSuggestedQuestions(report, chatHistory)
+  const sortedSavedAnalyses = [...savedAnalyses].sort((a, b) =>
+    new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+  const averageMatchScore = savedAnalyses.length === 0
+    ? 0
+    : Math.round(savedAnalyses.reduce((total, saved) => total + (saved.matchScore ?? saved.report?.matchScore ?? 0), 0) / savedAnalyses.length)
+  const improvementCount = savedAnalyses.reduce((total, saved) =>
+    total + (saved.report?.resumeImprovements?.length ?? 0), 0)
+  const gapCounts = new Map<string, number>()
+  savedAnalyses.forEach((saved) => {
+    saved.report?.skillGaps?.forEach((gap) => {
+      if (gap.evidenceStatus === 'NOT_MENTIONED') {
+        gapCounts.set(gap.skill, (gapCounts.get(gap.skill) ?? 0) + 1)
+      }
+    })
+  })
+  const skillPriorities = [...gapCounts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 3)
+  const filteredSavedAnalyses = sortedSavedAnalyses.filter((saved) => {
+    const query = dashboardSearch.trim().toLowerCase()
+    if (!query) return true
+    return `${saved.title} ${saved.resumeFileName ?? ''} ${saved.jobDescription}`.toLowerCase().includes(query)
+  })
 
   return (
     <main className="app-shell">
@@ -972,27 +1021,88 @@ function App() {
 
       {accountPanelOpen && authUser.authenticated && (
         <div className="account-modal-backdrop" role="presentation" onMouseDown={() => setAccountPanelOpen(false)}>
-          <section className="account-modal account-panel" role="dialog" aria-modal="true" aria-labelledby="account-title" onMouseDown={(event) => event.stopPropagation()}>
+          <section className="account-modal account-panel dashboard-modal" role="dialog" aria-modal="true" aria-labelledby="account-title" onMouseDown={(event) => event.stopPropagation()}>
             <button className="account-modal-close" type="button" aria-label="Close" onClick={() => setAccountPanelOpen(false)}>×</button>
             <p className="eyebrow">YOUR CAREER WORKSPACE</p>
-            <h2 id="account-title">Saved analyses.</h2>
-            <div className="saved-analysis-list">
-              {savedAnalyses.length === 0 ? (
-                <p className="saved-empty">No saved analyses yet. Save a result to find it here later.</p>
-              ) : savedAnalyses.map((saved) => (
-                <article className="saved-analysis-card" key={saved.id}>
-                  <button
-                    className="saved-analysis-open"
-                    type="button"
-                    onClick={() => void handleRestoreSavedAnalysis(saved)}
-                  >
-                    <strong>{saved.title}</strong>
-                    <span>{saved.matchScore}/100 · {new Date(saved.createdAt).toLocaleDateString()}</span>
-                  </button>
-                  <button className="saved-analysis-delete" type="button" onClick={() => void handleDeleteSavedAnalysis(saved.id)}>Delete</button>
-                </article>
-              ))}
+            <div className="dashboard-heading">
+              <div>
+                <h2 id="account-title">Welcome back{authUser.displayName ? `, ${authUser.displayName}` : ''}.</h2>
+                <p>Keep building toward the role you want.</p>
+              </div>
+              <button className="dashboard-new-button" type="button" onClick={handleStartNewAnalysis}>Analyze a new role</button>
             </div>
+
+            <div className="dashboard-summary" aria-label="Career dashboard summary">
+              <article><span>Saved analyses</span><strong>{savedAnalyses.length}</strong></article>
+              <article><span>Average match</span><strong>{savedAnalyses.length === 0 ? '—' : `${averageMatchScore}/100`}</strong></article>
+              <article><span>Improvements</span><strong>{improvementCount}</strong></article>
+              <article><span>Latest activity</span><strong>{sortedSavedAnalyses[0] ? new Date(sortedSavedAnalyses[0].createdAt).toLocaleDateString() : '—'}</strong></article>
+            </div>
+
+            {savedAnalyses.length > 0 && (
+              <div className="dashboard-content-grid">
+                <section className="dashboard-recent">
+                  <div className="dashboard-section-heading">
+                    <h3>Recent analyses</h3>
+                    <input
+                      className="dashboard-search"
+                      type="search"
+                      aria-label="Search saved analyses"
+                      placeholder="Search analyses"
+                      value={dashboardSearch}
+                      onChange={(event) => setDashboardSearch(event.target.value)}
+                    />
+                  </div>
+                  <div className="saved-analysis-list">
+                    {filteredSavedAnalyses.length === 0 ? (
+                      <p className="saved-empty">No saved analyses match your search.</p>
+                    ) : filteredSavedAnalyses.slice(0, 5).map((saved) => (
+                      <article className="saved-analysis-card" key={saved.id}>
+                        <button
+                          className="saved-analysis-open"
+                          type="button"
+                          onClick={() => void handleRestoreSavedAnalysis(saved)}
+                        >
+                          <strong>{saved.title}</strong>
+                          <span>{saved.matchScore ?? saved.report.matchScore}/100 · {new Date(saved.createdAt).toLocaleDateString()}</span>
+                        </button>
+                        <button className="saved-analysis-delete" type="button" onClick={() => void handleDeleteSavedAnalysis(saved.id)}>Delete</button>
+                      </article>
+                    ))}
+                  </div>
+                </section>
+
+                <aside className="dashboard-priorities">
+                  <h3>Skill priorities</h3>
+                  {skillPriorities.length === 0 ? (
+                    <p>No skill gaps identified yet.</p>
+                  ) : skillPriorities.map(([skill, count]) => (
+                    <div className="skill-priority" key={skill}>
+                      <span>{skill}</span>
+                      <strong>{count}</strong>
+                    </div>
+                  ))}
+                  {sortedSavedAnalyses[0] && (
+                    <button
+                      className="dashboard-continue-button"
+                      type="button"
+                      onClick={() => void handleRestoreSavedAnalysis(sortedSavedAnalyses[0])}
+                    >
+                      Continue latest analysis
+                    </button>
+                  )}
+                </aside>
+              </div>
+            )}
+
+            {savedAnalyses.length === 0 && (
+              <div className="dashboard-empty-state">
+                <span aria-hidden="true">✳</span>
+                <h3>Start your first career analysis</h3>
+                <p>Upload a resume and job description to see your match, skill gaps, and practical next steps.</p>
+                <button className="dashboard-new-button" type="button" onClick={handleStartNewAnalysis}>Analyze a role</button>
+              </div>
+            )}
             <button className="logout-button" type="button" onClick={() => void handleLogout()}>Sign out</button>
           </section>
         </div>

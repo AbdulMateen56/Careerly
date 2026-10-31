@@ -311,6 +311,47 @@ describe('Careerly', () => {
     )
   })
 
+  it('shows dashboard metrics and saved-analysis quick actions for a signed-in user', async () => {
+    const user = userEvent.setup()
+    const savedReport = {
+      ...report,
+      resumeImprovements: ['Move Java experience higher.', 'Add measurable results.'],
+    }
+    fetchMock.mockImplementation(async (input) => {
+      if (String(input).endsWith('/api/health')) {
+        return jsonResponse({ status: 'UP' })
+      }
+      if (String(input).endsWith('/api/me')) {
+        return jsonResponse({ authenticated: true, id: 'user-1', email: 'alex@example.com', displayName: 'Alex' })
+      }
+      if (String(input).endsWith('/api/analyses')) {
+        return jsonResponse([{
+          id: 'analysis-1',
+          title: 'Senior Java Engineer',
+          jobDescription: 'Java Spring backend role',
+          matchScore: 82,
+          createdAt: '2026-10-30T10:00:00Z',
+          resumeFileName: 'alex.pdf',
+          report: savedReport,
+        }])
+      }
+      return jsonResponse({ code: 'UNEXPECTED_REQUEST', message: 'Unexpected request.' }, 500)
+    })
+    render(<App />)
+
+    await user.click(await screen.findByRole('button', { name: 'Alex' }))
+
+    expect(screen.getByRole('heading', { name: 'Welcome back, Alex.' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Career dashboard summary')).toHaveTextContent('Saved analyses1')
+    expect(screen.getByLabelText('Career dashboard summary')).toHaveTextContent('Average match82/100')
+    expect(screen.getByText('Kubernetes')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Analyze a new role' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Continue latest analysis' })).toBeInTheDocument()
+
+    await user.type(screen.getByRole('searchbox', { name: 'Search saved analyses' }), 'missing role')
+    expect(screen.getByText('No saved analyses match your search.')).toBeInTheDocument()
+  })
+
   it('offers password reset from the sign-in dialog', async () => {
     const user = userEvent.setup()
     fetchMock.mockImplementation(async (input) => {
