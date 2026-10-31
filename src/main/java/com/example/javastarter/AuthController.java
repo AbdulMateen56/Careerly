@@ -30,15 +30,18 @@ public class AuthController {
     private final UserAccountRepository repository;
     private final PasswordEncoder passwordEncoder;
     private final AuthenticationManager authenticationManager;
+    private final ResendEmailService resendEmailService;
     private final SecurityContextRepository securityContextRepository = new HttpSessionSecurityContextRepository();
 
     public AuthController(
             UserAccountRepository repository,
             PasswordEncoder passwordEncoder,
-            AuthenticationManager authenticationManager) {
+            AuthenticationManager authenticationManager,
+            ResendEmailService resendEmailService) {
         this.repository = repository;
         this.passwordEncoder = passwordEncoder;
         this.authenticationManager = authenticationManager;
+        this.resendEmailService = resendEmailService;
     }
 
     @PostMapping("/auth/signup")
@@ -48,7 +51,7 @@ public class AuthController {
             HttpServletResponse httpResponse) {
         String email = normalizeEmail(request.email());
         if (repository.existsByEmail(email)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "An account already exists with this email.");
+            throw new EmailAlreadyExistsException("An account already exists with this email. Sign in or use another email.");
         }
 
         String displayName = request.displayName().trim();
@@ -57,6 +60,7 @@ public class AuthController {
                 passwordEncoder.encode(request.password()),
                 displayName);
         repository.save(account);
+        resendEmailService.sendWelcomeEmail(account.getEmail(), account.getDisplayName());
 
         Authentication authentication = authenticate(email, request.password());
         saveSession(authentication, httpRequest, httpResponse);

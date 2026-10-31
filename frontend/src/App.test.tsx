@@ -279,6 +279,38 @@ describe('Careerly', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Email or password is incorrect.')
   })
 
+  it('shows a clear message when creating an account with an existing email', async () => {
+    const user = userEvent.setup()
+    fetchMock.mockImplementation(async (input) => {
+      if (String(input).endsWith('/api/health')) {
+        return jsonResponse({ status: 'UP' })
+      }
+      if (String(input).endsWith('/api/me')) {
+        return jsonResponse({ authenticated: false })
+      }
+      if (String(input).endsWith('/api/auth/signup')) {
+        return jsonResponse({
+          code: 'EMAIL_ALREADY_EXISTS',
+          message: 'An account already exists with this email. Sign in or use another email.',
+        }, 409)
+      }
+      return jsonResponse({ message: 'Unexpected request.' }, 500)
+    })
+    render(<App />)
+
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+    await user.click(screen.getByRole('button', { name: 'New to Careerly? Create an account' }))
+    await user.type(screen.getByLabelText('Display name'), 'Existing User')
+    await user.type(screen.getByRole('textbox', { name: 'Email address' }), 'existing@example.com')
+    await user.type(screen.getByLabelText('Password'), 'Password123!')
+    const createButtons = screen.getAllByRole('button', { name: 'Create account' })
+    await user.click(createButtons[createButtons.length - 1])
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'An account already exists with this email. Sign in or use another email.',
+    )
+  })
+
   it('offers password reset from the sign-in dialog', async () => {
     const user = userEvent.setup()
     fetchMock.mockImplementation(async (input) => {

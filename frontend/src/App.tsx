@@ -51,6 +51,9 @@ async function responseError(response: Response) {
   if (response.status === 401) {
     return error?.detail ?? error?.message ?? 'Email or password is incorrect.'
   }
+  if (response.status === 409) {
+    return error?.detail ?? error?.message ?? 'An account already exists with this email. Sign in or use another email.'
+  }
   return error?.detail ?? error?.message ?? `The request failed (${response.status}). Please try again.`
 }
 
@@ -267,11 +270,13 @@ function App() {
     }
   }, [chatHistory.length, conversationId])
 
-  useEffect(() => {
-    if (typeof chatEndRef.current?.scrollIntoView === 'function') {
-      chatEndRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-    }
-  }, [chatHistory, chatState])
+  const scrollChatToLatest = () => {
+    window.requestAnimationFrame(() => {
+      if (typeof chatEndRef.current?.scrollIntoView === 'function') {
+        chatEndRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+      }
+    })
+  }
 
   async function handleForgotPassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -532,6 +537,7 @@ function App() {
     })
     setQuestion('')
     setChatState('loading')
+    scrollChatToLatest()
     try {
       const response = await fetch(`${apiBaseUrl}/api/ai/chat`, {
         method: 'POST',
@@ -554,6 +560,7 @@ function App() {
         ]
         return nextHistory.slice(-12)
       })
+      scrollChatToLatest()
       setChatState('idle')
     } catch (error: unknown) {
       setChatHistory((current) => current.slice(0, -1))
