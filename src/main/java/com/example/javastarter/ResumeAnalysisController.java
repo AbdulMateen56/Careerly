@@ -53,7 +53,7 @@ public class ResumeAnalysisController {
         String resumeText = resumeTextExtractor.extract(resume);
         MatchReport report = resumeAnalysisService.analyze(resumeText, jobDescription.strip());
         if (conversationId != null && !conversationId.isBlank()) {
-            careerContextStore.store(conversationId, resumeText, jobDescription.strip(), report);
+            careerContextStore.store(conversationId, resumeText, jobDescription.strip());
             httpResponse.setHeader("X-Careerly-Context-Id", conversationId);
         }
         return report;

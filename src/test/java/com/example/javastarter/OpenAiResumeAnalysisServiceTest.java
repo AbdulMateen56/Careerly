@@ -17,7 +17,6 @@ import org.springframework.web.client.ResourceAccessException;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -123,40 +122,6 @@ class OpenAiResumeAnalysisServiceTest {
         ArgumentCaptor<Prompt> promptCaptor = ArgumentCaptor.forClass(Prompt.class);
         verify(chatModel).call(promptCaptor.capture());
         assertEquals("How can I learn Java?", promptCaptor.getValue().getUserMessage().getText());
-    }
-
-    @Test
-    void usesCompactCareerSummariesAndOnlyRecentHistory() {
-        chatModel = mock(ChatModel.class);
-        when(chatModel.call(any(Prompt.class))).thenReturn(
-                new ChatResponse(List.of(new Generation(
-                        new AssistantMessage("A focused answer.")))));
-        OpenAiResumeAnalysisService service = serviceFor(chatModel);
-        CareerContext context = new CareerContext(
-                "FULL RESUME TEXT THAT SHOULD NOT BE SENT",
-                "FULL JOB DESCRIPTION THAT SHOULD NOT BE SENT",
-                "Resume summary: Java experience",
-                "JD summary: Java backend role",
-                "Match score: 82/100; gap: Docker");
-        List<ChatMessage> history = java.util.stream.IntStream.range(0, 12)
-                .mapToObj(index -> new ChatMessage(
-                        index % 2 == 0 ? "user" : "assistant",
-                        "message " + index))
-                .toList();
-
-        assertEquals("A focused answer.", service.ask("Prepare me for the interview", history, context));
-
-        ArgumentCaptor<Prompt> promptCaptor = ArgumentCaptor.forClass(Prompt.class);
-        verify(chatModel).call(promptCaptor.capture());
-        String prompt = promptCaptor.getValue().getContents();
-        assertTrue(prompt.contains("<resume_summary>"));
-        assertTrue(prompt.contains("Resume summary: Java experience"));
-        assertTrue(prompt.contains("<job_description_summary>"));
-        assertTrue(prompt.contains("<match_summary>"));
-        assertFalse(prompt.contains("FULL RESUME TEXT THAT SHOULD NOT BE SENT"));
-        assertFalse(prompt.contains("FULL JOB DESCRIPTION THAT SHOULD NOT BE SENT"));
-        assertFalse(prompt.contains("message 3"));
-        assertTrue(prompt.contains("message 4"));
     }
 
     private OpenAiResumeAnalysisService serviceReturning(String response) {

@@ -148,25 +148,12 @@ public class OpenAiResumeAnalysisService implements ResumeAnalysisService {
     public String ask(String question, List<ChatMessage> history, CareerContext context) {
         StringBuilder prompt = new StringBuilder();
         if (context != null) {
-            String resumeContext = hasText(context.resumeSummary())
-                    ? context.resumeSummary()
-                    : context.resumeText();
-            String jobDescriptionContext = hasText(context.jobDescriptionSummary())
-                    ? context.jobDescriptionSummary()
-                    : context.jobDescription();
-
-            prompt.append("<resume_summary>\n")
-                    .append(escapePromptContent(resumeContext))
-                    .append("\n</resume_summary>\n\n")
-                    .append("<job_description_summary>\n")
-                    .append(escapePromptContent(jobDescriptionContext))
-                    .append("\n</job_description_summary>\n\n");
-
-            if (hasText(context.matchSummary())) {
-                prompt.append("<match_summary>\n")
-                        .append(escapePromptContent(context.matchSummary()))
-                        .append("\n</match_summary>\n\n");
-            }
+            prompt.append("<resume_context>\n")
+                    .append(escapePromptContent(context.resumeText()))
+                    .append("\n</resume_context>\n\n")
+                    .append("<job_description_context>\n")
+                    .append(escapePromptContent(context.jobDescription()))
+                    .append("\n</job_description_context>\n\n");
         }
 
         List<ChatMessage> boundedHistory = boundedHistory(history);
@@ -197,10 +184,10 @@ public class OpenAiResumeAnalysisService implements ResumeAnalysisService {
 
         int totalCharacters = 0;
         List<ChatMessage> selected = new ArrayList<>();
-        for (int index = history.size() - 1; index >= 0 && selected.size() < 8; index--) {
+        for (int index = history.size() - 1; index >= 0 && selected.size() < 12; index--) {
             ChatMessage message = history.get(index);
             int contentLength = message.content() == null ? 0 : message.content().length();
-            if (totalCharacters + contentLength > 30_000) {
+            if (totalCharacters + contentLength > 40_000) {
                 break;
             }
             selected.add(0, message);
@@ -254,15 +241,8 @@ public class OpenAiResumeAnalysisService implements ResumeAnalysisService {
     }
 
     private String escapePromptContent(String text) {
-        if (!hasText(text)) {
-            return "";
-        }
         return text.replace("&", "&amp;")
                 .replace("<", "&lt;")
                 .replace(">", "&gt;");
-    }
-
-    private boolean hasText(String text) {
-        return text != null && !text.isBlank();
     }
 }
