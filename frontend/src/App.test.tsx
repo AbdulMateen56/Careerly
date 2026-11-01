@@ -28,6 +28,7 @@ describe('Careerly', () => {
   const fetchMock = vi.fn<typeof fetch>()
 
   beforeEach(() => {
+    vi.restoreAllMocks()
     sessionStorage.clear()
     fetchMock.mockReset()
     fetchMock.mockImplementation(async (input) => {
@@ -185,6 +186,214 @@ describe('Careerly', () => {
     await user.click(screen.getByRole('button', { name: 'What skills should I learn next?' }))
 
     expect(screen.getByLabelText(/what would you like help with/i)).toHaveValue('What skills should I learn next?')
+  })
+
+  it('confirms history loss and clears the session after a confirmed reload', async () => {
+    const user = userEvent.setup()
+    fetchMock.mockImplementation(async (input) => {
+      if (String(input).endsWith('/api/health')) {
+        return jsonResponse({ status: 'UP' })
+      }
+      if (String(input).endsWith('/api/ai/chat')) {
+        return jsonResponse({ answer: 'Practice explaining Java architecture.' })
+      }
+      return jsonResponse({ code: 'UNEXPECTED_REQUEST', message: 'Unexpected request.' }, 500)
+    })
+    render(<App />)
+
+    await user.type(screen.getByLabelText(/what would you like help with/i), 'How should I prepare?')
+    await user.click(screen.getByRole('button', { name: /send message/i }))
+    await screen.findByText('Practice explaining Java architecture.')
+
+    const unloadEvent = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(unloadEvent)
+    expect(unloadEvent.defaultPrevented).toBe(true)
+
+    window.dispatchEvent(new Event('pagehide'))
+    expect(sessionStorage.getItem('careerly.chatHistory')).toBeNull()
+    expect(sessionStorage.getItem('careerly.conversationId')).toBeNull()
+  })
+
+  it('starts a new chat and rotates context while preserving CV and JD state', async () => {
+    const user = userEvent.setup()
+    fetchMock.mockImplementation(async (input) => {
+      if (String(input).endsWith('/api/health')) {
+        return jsonResponse({ status: 'UP' })
+      }
+      if (String(input).endsWith('/api/ai/chat')) {
+        return jsonResponse({ answer: 'Practice explaining your Java projects.' })
+      }
+      if (String(input).endsWith('/api/ai/chat/context/rotate')) {
+        return jsonResponse({ rotated: true })
+      }
+      return jsonResponse({ code: 'UNEXPECTED_REQUEST', message: 'Unexpected request.' }, 500)
+    })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    render(<App />)
+
+    await user.type(screen.getByLabelText(/what would you like help with/i), 'How do I prepare?')
+    await user.click(screen.getByRole('button', { name: /send message/i }))
+    expect(await screen.findByText('Practice explaining your Java projects.')).toBeInTheDocument()
+
+    const oldConversationId = sessionStorage.getItem('careerly.conversationId')
+    await user.click(screen.getByRole('button', { name: /new chat/i }))
+
+    expect(await screen.findByText('New chat started. Resume and job context are retained.')).toBeInTheDocument()
+    expect(screen.queryByText('How do I prepare?')).not.toBeInTheDocument()
+    expect(screen.queryByText('Practice explaining your Java projects.')).not.toBeInTheDocument()
+
+    const rotationRequest = fetchMock.mock.calls.find(([input]) =>
+      String(input).endsWith('/api/ai/chat/context/rotate'))
+    expect(rotationRequest?.[1]?.method).toBe('POST')
+    const rotationBody = JSON.parse(String(rotationRequest?.[1]?.body)) as {
+      oldConversationId: string
+      newConversationId: string
+    }
+    expect(rotationBody.oldConversationId).toBe(oldConversationId)
+    expect(rotationBody.newConversationId).not.toBe(oldConversationId)
+    expect(sessionStorage.getItem('careerly.conversationId')).toBe(rotationBody.newConversationId)
+  })
+
+  it('shows a clear message for an incorrect password', async () => {
+    const user = userEvent.setup()
+    fetchMock.mockImplementation(async (input) => {
+      if (String(input).endsWith('/api/health')) {
+        return jsonResponse({ status: 'UP' })
+      }
+      if (String(input).endsWith('/api/me')) {
+        return jsonResponse({ authenticated: false })
+      }
+      if (String(input).endsWith('/api/auth/login')) {
+        return jsonResponse({ detail: 'Email or password is incorrect.' }, 401)
+      }
+      return jsonResponse({ message: 'Unexpected request.' }, 500)
+    })
+    render(<App />)
+
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+    await user.type(screen.getByRole('textbox', { name: 'Email address' }), 'person@example.com')
+    await user.type(screen.getByLabelText('Password'), 'wrong-password')
+    const signInButtons = screen.getAllByRole('button', { name: 'Sign in' })
+    await user.click(signInButtons[signInButtons.length - 1])
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Email or password is incorrect.')
+  })
+
+  it('shows a clear message when creating an account with an existing email', async () => {
+    const user = userEvent.setup()
+    fetchMock.mockImplementation(async (input) => {
+      if (String(input).endsWith('/api/health')) {
+        return jsonResponse({ status: 'UP' })
+      }
+      if (String(input).endsWith('/api/me')) {
+        return jsonResponse({ authenticated: false })
+      }
+      if (String(input).endsWith('/api/auth/signup')) {
+        return jsonResponse({
+          code: 'EMAIL_ALREADY_EXISTS',
+          message: 'An account already exists with this email. Sign in or use another email.',
+        }, 409)
+      }
+      return jsonResponse({ message: 'Unexpected request.' }, 500)
+    })
+    render(<App />)
+
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+    await user.click(screen.getByRole('button', { name: 'New to Careerly? Create an account' }))
+    await user.type(screen.getByLabelText('Display name'), 'Existing User')
+    await user.type(screen.getByRole('textbox', { name: 'Email address' }), 'existing@example.com')
+    await user.type(screen.getByLabelText('Password'), 'Password123!')
+    const createButtons = screen.getAllByRole('button', { name: 'Create account' })
+    await user.click(createButtons[createButtons.length - 1])
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'An account already exists with this email. Sign in or use another email.',
+    )
+  })
+
+  it('shows dashboard metrics and saved-analysis quick actions for a signed-in user', async () => {
+    const savedReport = {
+      ...report,
+      resumeImprovements: ['Move Java experience higher.', 'Add measurable results.'],
+    }
+    fetchMock.mockImplementation(async (input) => {
+      if (String(input).endsWith('/api/health')) {
+        return jsonResponse({ status: 'UP' })
+      }
+      if (String(input).endsWith('/api/me')) {
+        return jsonResponse({ authenticated: true, id: 'user-1', email: 'alex@example.com', displayName: 'Alex' })
+      }
+      if (String(input).endsWith('/api/analyses')) {
+        return jsonResponse([{
+          id: 'analysis-1',
+          title: 'Senior Java Engineer',
+          jobDescription: 'Java Spring backend role',
+          matchScore: 82,
+          createdAt: '2026-10-30T10:00:00Z',
+          resumeFileName: 'alex.pdf',
+          report: savedReport,
+        }])
+      }
+      return jsonResponse({ code: 'UNEXPECTED_REQUEST', message: 'Unexpected request.' }, 500)
+    })
+    render(<App />)
+
+    expect(await screen.findByRole('heading', { name: 'Welcome back, Alex.' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Career dashboard summary')).toHaveTextContent('Analyses saved1')
+    expect(screen.getByLabelText('Career dashboard summary')).toHaveTextContent('Average match score82%')
+    expect(screen.getByText('Kubernetes')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Analyze new opportunity' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Continue latest analysis' })).toBeInTheDocument()
+  })
+
+  it('offers password reset from the sign-in dialog', async () => {
+    const user = userEvent.setup()
+    fetchMock.mockImplementation(async (input) => {
+      if (String(input).endsWith('/api/health')) {
+        return jsonResponse({ status: 'UP' })
+      }
+      if (String(input).endsWith('/api/me')) {
+        return jsonResponse({ authenticated: false })
+      }
+      if (String(input).endsWith('/api/auth/password/forgot')) {
+        return jsonResponse({ message: 'If an account exists for this email, a password reset link has been sent.' })
+      }
+      return jsonResponse({ code: 'UNEXPECTED_REQUEST', message: 'Unexpected request.' }, 500)
+    })
+    render(<App />)
+
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+    await user.click(screen.getByRole('button', { name: 'Forgot your password?' }))
+    await user.type(screen.getByRole('textbox', { name: 'Email address' }), 'person@example.com')
+    await user.click(screen.getByRole('button', { name: 'Send reset link' }))
+
+    expect(await screen.findByText(
+      'If an account exists for this email, a password reset link has been sent.',
+    )).toBeInTheDocument()
+  })
+
+  it('cancels a new chat without clearing history', async () => {
+    const user = userEvent.setup()
+    fetchMock.mockImplementation(async (input) => {
+      if (String(input).endsWith('/api/health')) {
+        return jsonResponse({ status: 'UP' })
+      }
+      if (String(input).endsWith('/api/ai/chat')) {
+        return jsonResponse({ answer: 'Keep this conversation focused.' })
+      }
+      return jsonResponse({ code: 'UNEXPECTED_REQUEST', message: 'Unexpected request.' }, 500)
+    })
+    vi.spyOn(window, 'confirm').mockReturnValue(false)
+    render(<App />)
+
+    await user.type(screen.getByLabelText(/what would you like help with/i), 'Should I stay?')
+    await user.click(screen.getByRole('button', { name: /send message/i }))
+    expect(await screen.findByText('Keep this conversation focused.')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /new chat/i }))
+
+    expect(screen.getByText('Should I stay?')).toBeInTheDocument()
+    expect(screen.getByText('Keep this conversation focused.')).toBeInTheDocument()
   })
 
   it('displays a chat error and enforces question validation', async () => {

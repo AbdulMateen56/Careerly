@@ -4,6 +4,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.mock.web.MockMultipartFile;
@@ -11,8 +12,11 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import static com.example.javastarter.ResumeTextExtractorTest.docxFile;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
@@ -20,6 +24,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+@AutoConfigureMockMvc(addFilters = false)
 @WebMvcTest(
         controllers = {
                 ResumeAnalysisController.class,
@@ -34,6 +39,15 @@ class ResumeAnalysisControllerTest {
 
     @MockitoBean
     private ResumeAnalysisService resumeAnalysisService;
+
+    @MockitoBean
+    private ResumeVaultRepository resumeVaultRepository;
+
+    @MockitoBean
+    private UserAccountRepository userAccountRepository;
+
+    @Autowired
+    private CareerContextStore careerContextStore;
 
     @Test
     void returnsTheAiAnswerForAUserQuestion() throws Exception {
@@ -50,6 +64,31 @@ class ResumeAnalysisControllerTest {
                         .value("Review Java fundamentals and practice explaining your projects."));
 
         verify(resumeAnalysisService).ask("How do I prepare for a Java interview?");
+    }
+
+    @Test
+    void normalizesOversizedAndExcessHistoryInsteadOfRejectingTheChat() throws Exception {
+        String longAnswer = "a".repeat(5_000);
+        given(resumeAnalysisService.ask(
+                eq("Continue with my learning plan"),
+                argThat(history -> history != null
+                        && history.size() == 8
+                        && history.stream().allMatch(message -> message.content().length() <= 4_000))))
+                .willReturn("Here is your normalized follow-up.");
+
+        String historyJson = java.util.stream.IntStream.range(0, 9)
+                .mapToObj(index -> index == 8
+                        ? "{\"role\":\"assistant\",\"content\":\"" + longAnswer + "\"}"
+                        : "{\"role\":\"user\",\"content\":\"message \"}"
+                        )
+                .collect(java.util.stream.Collectors.joining(","));
+
+        mockMvc.perform(post("/api/ai/chat")
+                        .contentType("application/json")
+                        .content("{\"question\":\"Continue with my learning plan\",\"history\":["
+                                + historyJson + "],\"conversationId\":\"none\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.answer").value("Here is your normalized follow-up."));
     }
 
     @Test
@@ -71,9 +110,14 @@ class ResumeAnalysisControllerTest {
                 .andExpect(status().isOk());
 
         given(resumeAnalysisService.ask(
-                "Which resume bullet should I improve?",
-                List.of(),
-                new CareerContext("Built Java backend services.", jobDescription)))
+                eq("Which resume bullet should I improve?"),
+                eq(List.of()),
+                argThat(context -> context != null
+                        && context.resumeText().equals("Built Java backend services.")
+                        && context.jobDescription().equals(jobDescription)
+                        && context.matchSummary().contains("Match score: 82/100")
+                        && context.resumeSummary().contains("Resume context:")
+                        && context.jobDescriptionSummary().contains("Job description context:"))))
                 .willReturn("Improve the bullet with a measurable result.");
 
         mockMvc.perform(post("/api/ai/chat")
@@ -88,6 +132,38 @@ class ResumeAnalysisControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.answer")
                         .value("Improve the bullet with a measurable result."));
+    }
+
+    @Test
+    void clearsTemporaryCareerContextForAConversation() throws Exception {
+        mockMvc.perform(post("/api/ai/chat/context/clear")
+                        .contentType("application/json")
+                        .content("{\"conversationId\":\"context-123\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.cleared").value(true));
+    }
+
+    @Test
+    void rotatesTemporaryCareerContextToANewConversation() throws Exception {
+        careerContextStore.store("old-context", "Built Java backend services.", "Java engineer role");
+
+        mockMvc.perform(post("/api/ai/chat/context/rotate")
+                        .contentType("application/json")
+                        .content("{\"oldConversationId\":\"old-context\",\"newConversationId\":\"new-context\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.rotated").value(true));
+
+        assertFalse(careerContextStore.get("old-context").isPresent());
+        assertTrue(careerContextStore.get("new-context").isPresent());
+    }
+
+    @Test
+    void reportsWhenThereIsNoOldContextToRotate() throws Exception {
+        mockMvc.perform(post("/api/ai/chat/context/rotate")
+                        .contentType("application/json")
+                        .content("{\"oldConversationId\":\"missing-context\",\"newConversationId\":\"new-context\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.rotated").value(false));
     }
 
     @Test

@@ -162,6 +162,12 @@ appropriately configured provider and may incur charges.
 - Revisit consent, deletion, authentication, and secure storage before adding
   persistence or multi-user deployment.
 
+## Login and product expansion roadmap
+
+Login should be introduced after the core accountless workflow, so users can complete an analysis before deciding whether to save anything. The recommended MVP is Google or GitHub OAuth with server-managed HTTP-only sessions, PostgreSQL persistence, saved analyses, saved resume profiles, conversation history, an application tracker, learning plans, and privacy controls.
+
+The detailed implementation phases, authentication model, API outline, privacy requirements, and feature priorities are documented in [LOGIN_AND_PRODUCT_ROADMAP_PLAN.md](./LOGIN_AND_PRODUCT_ROADMAP_PLAN.md).
+
 ## Decisions to confirm during implementation
 
 - **Initial LLM provider:** OpenRouter via Spring AI's OpenAI-compatible client.

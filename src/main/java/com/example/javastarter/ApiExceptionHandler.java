@@ -15,9 +15,19 @@ import org.springframework.web.multipart.support.MissingServletRequestPartExcept
 
 @RestControllerAdvice
 public class ApiExceptionHandler {
+    @ExceptionHandler(EmailAlreadyExistsException.class)
+    public ResponseEntity<ApiError> handleEmailAlreadyExists(EmailAlreadyExistsException exception) {
+        return error(HttpStatus.CONFLICT, "EMAIL_ALREADY_EXISTS", exception.getMessage());
+    }
+
     @ExceptionHandler(InvalidResumeException.class)
     public ResponseEntity<ApiError> handleInvalidResume(InvalidResumeException exception) {
         return error(HttpStatus.BAD_REQUEST, "INVALID_RESUME", exception.getMessage());
+    }
+
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<ApiError> handleIllegalArgument(IllegalArgumentException exception) {
+        return error(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", exception.getMessage());
     }
 
     @ExceptionHandler(ConstraintViolationException.class)
